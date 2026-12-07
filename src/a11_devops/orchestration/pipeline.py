@@ -67,9 +67,13 @@ def validate_project_profile(project, profile):
 def snapshot(repo, revision, target, logs, profile='teaching'):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Use a full Git commit SHA')
-    head = command(['git', 'rev-parse', '--verify', revision + '^{commit}'], repo,
+    # Gateway reads trusted project inputs from a bind mount; their host UID may
+    # differ from the container UID. Trust only the validated source path for
+    # these two Git commands, without a global or wildcard configuration.
+    git = ['git', '-c', f'safe.directory={repo.resolve()}']
+    head = command(git + ['rev-parse', '--verify', revision + '^{commit}'], repo,
                    logs / (target.name + '-resolve.log'))
-    command(['git', 'clone', '--no-hardlinks', '--no-checkout', str(repo), str(target)], repo,
+    command(git + ['clone', '--no-hardlinks', '--no-checkout', str(repo), str(target)], repo,
             logs / (target.name + '-clone.log'))
     command(['git', 'checkout', '--detach', head], target, logs / (target.name + '-checkout.log'))
     validate_project_profile(target, profile)

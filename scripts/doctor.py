@@ -15,8 +15,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-MIN = {"cpus": 2, "mem_gib": 3.5, "disk_gib": 40}      # A 轨道最低；与 E4 服务器门槛一致
-REC = {"cpus": 4, "mem_gib": 8, "disk_gib": 100}       # 建议（DRAFT 后续要构建真实项目）
+MIN = {"cpus": 2, "mem_gib": 3.5, "disk_gib": 40}      # 当前平台最低
+REC = {"cpus": 4, "mem_gib": 8, "disk_gib": 100}       # 真实项目构建建议
 
 TOOLS = [  # (名称, 版本命令, 是否必需)
     ("docker", ["docker", "version", "--format", "{{.Server.Version}}"], True),
@@ -54,10 +54,9 @@ def mem_gib():
 
 
 def git_identity(env):
-    """每人在自己的克隆目录里用 git config（不加 --global）设置学号。"""
+    """各维护者可为本仓库设置自己的 Git 提交身份。"""
     _, name = sh(["git", "config", "--local", "user.name"])
     _, email = sh(["git", "config", "--local", "user.email"])
-    _, global_name = sh(["git", "config", "--global", "user.name"])
     env["git"] = {"user.name": name or None, "user.email": email or None}
     if not name or not email:
         env["problems"].append("本仓库未设置提交身份：git config user.name <姓名>；git config user.email <邮箱>（不要加 --global）")

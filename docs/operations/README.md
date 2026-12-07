@@ -2,6 +2,8 @@
 
 ## 本机开发与可信 Linux 私有部署
 
+新 Ubuntu 22.04/24.04 主机如果尚未准备 Docker 等依赖，可由管理员检查并按需运行 `sudo bash deploy/host/bootstrap_ubuntu.sh`；已有环境无需重复执行。
+
 1. `make doctor`，`make build`（可通过 `A11_IMAGE=a11-platform:my-version` 指定标签）。构建保存镜像实际工具链版本和源码身份；部署仅使用该固定镜像。不直接运行任意不可信项目。
 2. `cp .env.example .env`，`chmod 600 .env`，填写私有 Grafana 管理密码。没有真实密码进入源码。使用 Docker Compose 默认网络，API、Prometheus、Grafana 默认仅绑定回环；授权 SSH 通道访问。可用环境变量调整端口和 Compose 项目名。
 3. `make prepare` 创建一次新的 `data/platform-demo/`（已存在时不覆盖）；实际项目另放 data，保留完整 SHA。`make up` 启动完整七容器栈；`make status` 校验状态。

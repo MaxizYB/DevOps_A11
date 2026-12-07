@@ -12,12 +12,12 @@
 
 `main.c` 实际读取 `config.h`，但 `main.o` 的 prerequisites 只有 `main.c unused.h`。因此 `main.o -> config.h` 为 MISSING，`main.o -> unused.h` 为 REDUNDANT。
 
-从仓库根目录创建 `work/e3/<UTC时间>-issue-6-md-rd/`，将整个 `fixtures/e3/md-rd/` 复制到其中的 `project/`，再进入 `project/` 执行。所有修改、编译产物和原始日志都留在该运行副本；不要直接修改 fixture 做实验。
+从仓库根目录创建 `work/fixtures/<UTC时间>-md-rd/`，将整个 `tests/fixtures/md-rd/` 复制到其中的 `project/`，再进入 `project/` 执行。所有修改、编译产物和原始日志都留在该运行副本；不要直接修改 fixture 做实验。
 
 ```sh
-run="work/e3/$(date -u +%Y%m%dT%H%M%SZ)-issue-6-md-rd"
+run="work/fixtures/$(date -u +%Y%m%dT%H%M%SZ)-md-rd"
 mkdir -p "$run"
-cp -R fixtures/e3/md-rd "$run/project"
+cp -R tests/fixtures/md-rd "$run/project"
 cd "$run/project"
 ```
 

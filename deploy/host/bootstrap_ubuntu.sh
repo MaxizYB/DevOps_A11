@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Initialize one Ubuntu 22.04/24.04 group server once.
-# Usage: sudo bash setup/bootstrap_ubuntu.sh
-# Optional mirror: sudo DOCKER_MIRROR=https://<mirror> bash setup/bootstrap_ubuntu.sh
+# Initialize one Ubuntu 22.04/24.04 platform host once.
+# Usage: sudo bash deploy/host/bootstrap_ubuntu.sh
+# Optional mirror: sudo DOCKER_MIRROR=https://<mirror> bash deploy/host/bootstrap_ubuntu.sh
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
