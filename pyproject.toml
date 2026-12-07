@@ -1,0 +1,11 @@
+[project]
+name = "a11-devops"
+version = "0.1.0rc1"
+description = "Restricted C/Make dependency assurance and repair platform"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests/unit", "tests/contract", "tests/integration", "tests/resilience"]
+addopts = "-q -p no:cacheprovider"

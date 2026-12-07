@@ -262,3 +262,9 @@
 - 人工采纳与限制：未改公共业务代码、未停止或重启公共服务，未执行 #54 故障窗口；未改公共业务、未操作组员服务或执行 #54 回滚；仅停止并恢复个人 EChecker。
 - 关联文件：`labs/observability/a11/`、[sample](docs/evidence/microservice/231880027/a11-observability.md)；`labs/observability/independent/`、[独立观测记录](docs/evidence/microservice/231880027/independent-validation.md)。
 - 验证：两个抓取目标 UP、数据源 OK、5 个面板有真实数据；正常任务成功且 7 个公开产物通过校验，API/EChecker 成功计数各增 1，同 job/trace 日志一致；正式故障/恢复采样待协调；正常/恢复成功，各校验 7 项公开产物；停机任务按预期 FAILED/3 次尝试；实际 UP/DOWN/UP、API 成功 2/失败 1、EChecker 计数重置及日志关联通过，输入和公共容器前后不变；#54 后续复测与协作确认另行记录。
+
+## 2026-12-07 — #59 产品工程归一化
+
+- AI 辅助读取现状，规划、迁移正式源码、测试、Docker/Compose、CI、文档与协作配置；不扩大原检测/修复算法的适用范围。
+- 本轮由组长明确授权，允许作者真实自查；不伪造非作者评审。课程历史记录及 `course-final-2026` 不改写。
+- 验证以当前分支的统一测试、实际 CI、镜像与端到端证据为准；本地 Docker 不可用不能替代云端容器验收。保留 B11 来源和历史限制。

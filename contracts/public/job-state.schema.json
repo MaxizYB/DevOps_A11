@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A11 job state",
+  "type": "object",
+  "required": ["schema_version", "job_id", "trace_id", "status", "queued_at", "started_at", "finished_at", "idempotency_key", "request_hash"],
+  "properties": {
+    "schema_version": {"const": "e11e12-1"},
+    "job_id": {"type": "string", "minLength": 1},
+    "trace_id": {"type": "string", "minLength": 1},
+    "status": {"enum": ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "TIMED_OUT"]},
+    "queued_at": {"type": "string"},
+    "started_at": {"type": ["string", "null"]},
+    "finished_at": {"type": ["string", "null"]},
+    "idempotency_key": {"type": "string"},
+    "request_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "error": {"type": "object"}
+  }
+}

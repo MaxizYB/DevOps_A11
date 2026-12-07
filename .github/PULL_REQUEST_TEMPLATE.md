@@ -1,24 +1,18 @@
 ## Related issue
+Refs #<number> (use Closes only after all issue acceptance criteria are met)
 
-Closes #<issue-number>
+## Changes and scope
 
-## Changes
+## Acceptance and evidence
+- Commands:
+- Results:
+- Evidence:
 
-- <change>
+## Author self-review or peer review
+- [ ] Read all changed files and checked issue acceptance.
+- [ ] Verified compatibility, error behavior and tests.
+- [ ] No credentials, unrelated files or local outputs.
+- Review mode: author self-review / peer review
+- Review conclusion:
 
-## Acceptance and verification
-
-- [ ] The Issue acceptance criteria are complete.
-- [ ] Ran: `<command>`
-- [ ] Result:
-
-## Compatibility and impact
-
-- API / Schema / configuration / data migration: none; or explain the change and compatibility plan.
-
-## Evidence and traceability
-
-- Evidence location:
-- Author:
-- Personal contribution:
-- AI usage record: none; or link to the related `AI_USAGE.md` entry.
+## AI usage and attribution

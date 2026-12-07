@@ -1,0 +1,34 @@
+name: Product CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quality:
+    name: product-quality-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      A11_IMAGE: a11-platform:ci
+      A11_CI_OUT: work/ci
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Product quality gate
+        run: make ci
+      - name: Archive test and deployment evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: product-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            work/ci/
+            work/build.log
+          if-no-files-found: warn
+          retention-days: 14

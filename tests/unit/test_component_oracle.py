@@ -1,0 +1,48 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+from tests.support import component_gate as gate
+
+def successful(findings):
+    return {"trace_id": "test", "status": "SUCCEEDED", "build_exit_code": 0, "clean_exit_code": 0, "findings": findings}
+
+class OracleTests(unittest.TestCase):
+    def test_exact_errors_rejected_by_cli(self):
+        findings = [{"type": t, "target": target, "dependency": dep, "evidence": ["test"]} for t, target, dep in gate.EXPECTED]
+        gate.evaluate("original-1", 1, successful(findings))
+        with self.assertRaises(ValueError):
+            gate.evaluate("original-1", 0, successful(findings))
+
+    def test_empty_broken_report_does_not_pass(self):
+        with self.assertRaises(ValueError):
+            gate.evaluate("original-1", 1, successful([]))
+
+    def test_original_rejects_missing_extra_and_duplicate_findings(self):
+        findings = [{"type": t, "target": target, "dependency": dep, "evidence": ["test"]} for t, target, dep in sorted(gate.EXPECTED)]
+        extra = {"type": "MISSING", "target": "main.o", "dependency": "extra.h", "evidence": ["test"]}
+        for label, rows in (("missing", findings[:-1]),
+                            ("extra", findings + [extra]),
+                            ("duplicate", findings + [findings[0]])):
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(ValueError, "Oracle mismatch"):
+                    gate.evaluate("original-1", 1, successful(rows))
+
+    def test_fixed_passes(self):
+        gate.evaluate("fixed", 0, successful([]))
+
+    def test_failed_build_not_counted_as_fixed(self):
+        with self.assertRaises(ValueError):
+            gate.evaluate("fixed", 0, {"trace_id": "test", "status": "FAILED", "findings": []})
+
+    def test_explicit_unsupported(self):
+        gate.evaluate("unsupported", 1, {"trace_id": "test", "status": "FAILED", "error_code": "UNSUPPORTED", "build_exit_code": 0})
+
+    def test_timeout_requires_failure_exit(self):
+        report = {"trace_id": "test", "status": "TIMED_OUT", "error_code": "TIMEOUT"}
+        gate.evaluate("timeout", 1, report)
+        with self.assertRaises(ValueError):
+            gate.evaluate("timeout", 0, report)
+
+if __name__ == "__main__":
+    unittest.main()

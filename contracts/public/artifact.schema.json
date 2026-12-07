@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Published artifact descriptor",
+  "type": "object",
+  "required": ["artifact_id", "type", "uri", "media_type", "producer_job_id", "sha256", "bytes"],
+  "properties": {
+    "artifact_id": {"type": "string"},
+    "type": {"type": "string"},
+    "uri": {"type": "string", "pattern": "^artifact://[^/]+/.+$"},
+    "media_type": {"type": "string"},
+    "producer_job_id": {"type": "string"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "bytes": {"type": "integer", "minimum": 0}
+  }
+}

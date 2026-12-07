@@ -3,9 +3,12 @@
 .env.*
 !.env.example
 work
+# runtime inputs and course archives are not built into the product image
+data
 docs
-contracts
-services/echecker
+labs
+services
+fixtures
 setup
 **/__pycache__
 **/*.pyc
