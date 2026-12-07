@@ -1,5 +1,10 @@
 name: Product CI
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -27,17 +32,3 @@ jobs:
             work/build.log
           if-no-files-found: warn
           retention-days: 14
-  legacy-e7:
-    name: e7-a-quality-gate
-    needs: quality
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - run: test '${{ needs.quality.result }}' = success
-  legacy-e8:
-    name: e8e10-quality-gate
-    needs: quality
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - run: test '${{ needs.quality.result }}' = success
