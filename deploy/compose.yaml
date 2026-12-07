@@ -1,0 +1,92 @@
+# One stack; business roles communicate over the default Compose network.
+x-common: &common
+  image: ${A11_IMAGE:-a11-platform:dev}
+  pull_policy: never
+  user: "0:0"
+  working_dir: /course
+  environment: &environment
+    A11_ROOT: /course
+    PYTHONDONTWRITEBYTECODE: "1"
+  volumes:
+    - ${A11_ROOT_DIR:-..}/data:/course/data
+    - ${A11_ROOT_DIR:-..}/work:/course/work
+  cpus: 1.0
+  mem_limit: 768m
+  pids_limit: 128
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  healthcheck: &health
+    test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+    interval: 5s
+    timeout: 3s
+    retries: 6
+services:
+  api:
+    <<: *common
+    command: [python3, -m, a11_devops.gateway.app]
+    environment:
+      <<: *environment
+      A11_RUNTIME_IMAGE: ${A11_IMAGE:-a11-platform:dev}
+    ports: ["127.0.0.1:${A11_API_PORT:-18280}:8080"]
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on:
+      draft: {condition: service_healthy}
+      buildchecker: {condition: service_healthy}
+      echecker: {condition: service_healthy}
+      mdfixer: {condition: service_healthy}
+  draft:
+    <<: *common
+    command: [python3, -m, a11_devops.common.role_server]
+    environment:
+      <<: *environment
+      A11_ROLE: draft
+    volumes:
+      - ${A11_ROOT_DIR:-..}/data:/course/data
+      - ${A11_ROOT_DIR:-..}/work:/course/work
+      - /var/run/docker.sock:/var/run/docker.sock
+  buildchecker:
+    <<: *common
+    command: [python3, -m, a11_devops.common.role_server]
+    environment:
+      <<: *environment
+      A11_ROLE: buildchecker
+    cap_add: [SYS_PTRACE]
+  echecker:
+    <<: *common
+    command: [python3, -m, a11_devops.common.role_server]
+    environment:
+      <<: *environment
+      A11_ROLE: echecker
+  mdfixer:
+    <<: *common
+    command: [python3, -m, a11_devops.common.role_server]
+    environment:
+      <<: *environment
+      A11_ROLE: mdfixer
+  prometheus:
+    profiles: [monitoring]
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus@sha256:38c3b05c3bc744ff1b0b7b4eb82196026442845e62a1e2073795565da506d7a2}
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=14d]
+    ports: ["127.0.0.1:${A11_PROM_PORT:-19392}:9090"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    cpus: 0.5
+    mem_limit: 256m
+  grafana:
+    profiles: [monitoring]
+    image: ${GRAFANA_IMAGE:-grafana/grafana@sha256:488984b716c0862639f91a698adbe2862677a5a07bad42da5f03f3030883b205}
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set private password}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    ports: ["127.0.0.1:${A11_GRAFANA_PORT:-13302}:3000"]
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    cpus: 0.5
+    mem_limit: 384m
+volumes:
+  prometheus-data:
+  grafana-data:

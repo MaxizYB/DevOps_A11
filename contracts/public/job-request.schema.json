@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A11 job submission",
+  "type": "object",
+  "required": ["idempotency_key", "input"],
+  "additionalProperties": false,
+  "properties": {
+    "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128},
+    "input": {"$ref": "job-input.schema.json"}
+  }
+}

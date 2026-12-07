@@ -1,0 +1,21 @@
+name: Candidate packaging
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      A11_IMAGE: a11-platform:candidate
+      A11_CI_OUT: work/ci
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: make ci
+      - run: make release RELEASE_ARGS='--gate work/ci/quality-gate.json --out work/candidate'
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: a11-candidate-${{ github.sha }}
+          path: work/candidate/
+          retention-days: 14

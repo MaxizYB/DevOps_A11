@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Internal stage request common fields",
+  "type": "object",
+  "required": ["project", "out", "job_id", "trace_id", "project_profile"],
+  "properties": {
+    "project": {"type": "string", "minLength": 1},
+    "out": {"type": "string", "minLength": 1},
+    "job_id": {"type": "string", "minLength": 1},
+    "trace_id": {"type": "string", "minLength": 1},
+    "project_profile": {"enum": ["teaching", "cjson"]}
+  }
+}

@@ -8,8 +8,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLE = ROOT / 'contracts/samples/e12-orchestration-request.json'
-SCHEMA = ROOT / 'contracts/schemas/e12-orchestration-request.schema.json'
+SAMPLE = ROOT / 'docs/course/contracts/samples/e12-orchestration-request.json'
+SCHEMA = ROOT / 'docs/course/contracts/schemas/e12-orchestration-request.schema.json'
 COMMIT = re.compile(r'^[0-9a-fA-F]{40}$')
 
 

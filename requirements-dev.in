@@ -1,2 +1,2 @@
-# Development and test dependency; regenerate requirements-dev.lock with make lock.
+# 开发与测试依赖（只写直接依赖）。修改后重新生成锁文件：make lock
 pytest==8.4.2
