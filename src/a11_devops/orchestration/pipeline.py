@@ -2,9 +2,11 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 import uuid
@@ -42,8 +44,8 @@ def host_path(value):
     return path
 
 
-def command(argv, cwd, log):
-    p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=120)
+def command(argv, cwd, log, *, env=None):
+    p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=120, env=env)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text(p.stdout + p.stderr, encoding='utf-8')
     if p.returncode:
@@ -67,15 +69,20 @@ def validate_project_profile(project, profile):
 def snapshot(repo, revision, target, logs, profile='teaching'):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Use a full Git commit SHA')
-    # Gateway reads trusted project inputs from a bind mount; their host UID may
-    # differ from the container UID. Trust only the validated source path for
-    # these two Git commands, without a global or wildcard configuration.
-    git = ['git', '-c', f'safe.directory={repo.resolve()}',
-           '-c', f'safe.directory={repo.resolve() / ".git"}']
-    head = command(git + ['rev-parse', '--verify', revision + '^{commit}'], repo,
-                   logs / (target.name + '-resolve.log'))
-    command(git + ['clone', '--no-local', '--no-checkout', str(repo), str(target)], repo,
-            logs / (target.name + '-clone.log'))
+    # The source is a trusted, explicitly registered bind-mounted repository.
+    # Use a private, short-lived protected Git configuration for this clone only.
+    # The upload-pack subprocess can ignore command-line configuration on some
+    # Git versions, so the exact worktree and its Git directory are scoped here.
+    with tempfile.TemporaryDirectory(prefix='a11-git-') as temporary:
+        config = Path(temporary) / 'gitconfig'
+        for path in (repo.resolve(), repo.resolve() / '.git'):
+            command(['git', 'config', '--file', str(config), '--add', 'safe.directory', str(path)],
+                    repo, logs / (target.name + '-trust.log'))
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=str(config))
+        head = command(['git', 'rev-parse', '--verify', revision + '^{commit}'], repo,
+                       logs / (target.name + '-resolve.log'), env=env)
+        command(['git', 'clone', '--no-local', '--no-checkout', str(repo), str(target)], repo,
+                logs / (target.name + '-clone.log'), env=env)
     command(['git', 'checkout', '--detach', head], target, logs / (target.name + '-checkout.log'))
     validate_project_profile(target, profile)
     return head
