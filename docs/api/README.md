@@ -50,3 +50,19 @@
 | repair / recheck | 修复消费本任务的增量报告，复检消费修复后的快照。 |
 
 阶段按列表顺序调度。两次全量可交换顺序，重复产物、缺少生产者等情况在入队前返回 HTTP 400。通用 make profile 目前支持全量检测，增量和修复沿用 teaching/cjson 的既有能力。包含 draft 时，后续阶段使用它验证的镜像。省略 draft 时，运维在 Compose 环境设置 `A11_PREPARED_IMAGE_ID` 为本机已准备好 Make、strace 和项目依赖的不可变镜像 ID。worker 仍由内部执行器在独立容器中启动。已有 e12 请求使用 workflows.json 中的默认顺序。
+
+### BuildChecker 的证据与 RD 复核
+
+全量结果的 `workspace` 记录源码发布包或独立 Git 检出及其 HEAD。Git 模式保留标签、索引和工作树中的未提交改动，以便在修复后重新检测。跨进程发布临时文件的 rename 证据保存在 `publications`；声明的中间目标继续保留自己的直接依赖。
+
+`findings` 中的普通 RD 带有 `assessment=CANDIDATE`。构建定义文件和仅观察到元数据访问的声明依赖放入 `review_candidates`，附原因和证据。客户端应同时展示两个列表；待复核项只代表观察范围，不能据此自动删边。`--fail-on-findings` 只对 findings 执行告警门禁。
+
+对于显式单行目标的普通前置依赖，可以独立进行受控删边实验。例如，将修改过一个宏的头文件保存在工作树外，运行：
+
+```sh
+PYTHONPATH=src python -m a11_devops.buildchecker review-rd \
+  --fixture /path/to/http-parser --out work/review-header \
+  --target test_fast --dependency http_parser.h --changed-input /path/to/modified-header.h
+```
+
+每组先做初始干净构建，再替换依赖内容、执行增量构建、清理并从头重建。两组使用同一绝对路径，分别保留和移除这条边。`review.json` 记录六个产物摘要和本次探针结论：保留边能跟上干净参考而删边留下旧产物为 REQUIRED_FOR_PROBE；删边后也能正确更新为 REDUNDANT_FOR_PROBE；改动未影响产物或对照不一致为 INCONCLUSIVE。每个阶段的命令输出保存在对应组目录。这个工具面向默认 GNU Make 目标、make clean、普通文件产物和可独立编辑的显式规则。

@@ -4,13 +4,13 @@ The execution model uses successful read-open observations, not proof of byte
 reads. Unsupported trace patterns fail explicitly. This is not the paper tool.
 """
 import ast
+from collections import defaultdict
 import hashlib
 import json
 import os
 import posixpath
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import time
@@ -18,6 +18,8 @@ import uuid
 from pathlib import Path
 
 from . import __version__ as VERSION
+from .lineage import fold_renames
+from .workspace import prepare_project, source_files
 QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
 CALL = re.compile(r'^(\w+)\((.*)\)\s+=\s+(-?\d+)(?:\s|$)')
 
@@ -62,28 +64,34 @@ def project_path(path, cwd, root):
     root = posixpath.normpath(root)
     if absolute == root or not absolute.startswith(root.rstrip("/") + "/"):
         return None
-    return posixpath.relpath(absolute, root)
+    relative = posixpath.relpath(absolute, root)
+    return None if ".git" in relative.split("/") else relative
 
 
 def trace_events(path):
     """Merge unfinished/resumed syscalls, retaining the original start line."""
     events, pending = [], None
     for number, raw in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        stamp = None
+        prefix, _, rest = raw.partition(" ")
+        if re.fullmatch(r"\d+\.\d{6}", prefix):
+            stamp = int(prefix.replace(".", ""))
+            raw = rest.lstrip()
         if "<unfinished ...>" in raw:
             if pending:
                 raise Unsupported(f"Nested unfinished syscall in {path.name}")
-            pending = (number, raw.split("<unfinished ...>")[0])
+            pending = (number, stamp, raw.split("<unfinished ...>")[0])
             continue
         if " resumed>" in raw:
             if not pending:
                 raise Unsupported(f"Resumed syscall without start in {path.name}")
-            number, before = pending
+            number, stamp, before = pending
             raw = before + raw.split(" resumed>", 1)[1]
             pending = None
         match = CALL.match(raw)
         if match:
             events.append({"call": match[1], "args": split_args(match[2]),
-                           "return": int(match[3]), "line": number, "raw": raw})
+                           "return": int(match[3]), "line": number, "raw": raw, "time_us": stamp})
     if pending:
         raise Unsupported(f"Incomplete syscall at end of {path.name}")
     return events
@@ -148,15 +156,16 @@ def output_groups(job, root_pid, processes):
     yield from split(root_pid, job["pids"], list(outputs))
 
 
-def execution_graph(trace_dir, root):
+def execution_graph(trace_dir, root, declared_paths=()):
     processes, parent, make_pids = load_processes(trace_dir)
     if not root.startswith("/"):
         raise ValueError("Project root must be an absolute Linux path")
     root = posixpath.normpath(root)
     jobs, visited = {}, set()
 
+    mutations = defaultdict(list)
     for proc in processes.values():
-        proc.update(reads={}, touched=set(), children=[], ipc=False)
+        proc.update(reads={}, metadata={}, touched=set(), children=[], ipc=False)
     for child, owner in parent.items():
         processes[owner]["children"].append(child)
 
@@ -187,6 +196,8 @@ def execution_graph(trace_dir, root):
                 continue  # Failed probes never become dependencies or children.
             evidence = {"source": "system_call", "trace_file": proc["trace_file"],
                         "line": event["line"], "pid": pid, "operation": name}
+            if event["time_us"] is not None:
+                evidence["time_us"] = event["time_us"]
             if name in {"pipe", "pipe2", "socketpair"}:
                 proc["ipc"] = True
             elif name == "chdir" and ret == 0:
@@ -199,6 +210,13 @@ def execution_graph(trace_dir, root):
                 raise Unsupported("Symlink creation requires path resolution, not yet supported")
             elif name in {"clone", "clone3", "fork", "vfork"} and ret > 0:
                 visit(ret, cwd)  # Inherit cwd at the fork, not the parent's final cwd.
+            elif job and name in {"stat", "lstat", "newfstatat", "statx"}:
+                at = name in {"newfstatat", "statx"}
+                path = quoted_path(args[1 if at else 0])
+                if path and (not at or args[0] == "AT_FDCWD" or path.startswith("/")):
+                    relative = project_path(path, cwd, root)
+                    if relative:
+                        proc["metadata"].setdefault(relative, evidence)
             elif name in {"open", "openat", "openat2", "creat"}:
                 index = 1 if name in {"openat", "openat2"} else 0
                 path = quoted_path(args[index])
@@ -216,8 +234,10 @@ def execution_graph(trace_dir, root):
                 if job is None:
                     if is_write:
                         raise Unsupported("Make itself wrote project files outside a recipe process")
-                    continue  # Make reading its database inputs is not compiler input.
+                    proc["reads"].setdefault(relative, evidence)
+                    continue  # Used only to identify active Make definitions.
                 if is_write:
+                    mutations[relative].append(evidence)
                     job["writes"].setdefault(relative, evidence)
                     proc["touched"].add(relative)
                 elif "O_RDONLY" in flags:
@@ -229,11 +249,18 @@ def execution_graph(trace_dir, root):
                         raise Unsupported("Numeric-directory-FD rename is not yet supported")
                 old = project_path(quoted_path(args[source_i]), cwd, root)
                 new = project_path(quoted_path(args[target_i]), cwd, root)
+                if old == new:
+                    continue
+                if name == "renameat2" and "RENAME_EXCHANGE" in args[-1]:
+                    raise Unsupported("Exchanged paths have ambiguous output identities")
+                evidence.update(rename_from=old, rename_to=new)
                 if old:
+                    mutations[old].append(evidence)
                     if old not in job["writes"]:
                         proc["reads"].setdefault(old, evidence)
                     job["writes"].pop(old, None)
                 if new:
+                    mutations[new].append(evidence)
                     job["writes"][new] = evidence
                     proc["touched"].add(new)
             elif name in {"unlink", "unlinkat"} and job:
@@ -243,6 +270,7 @@ def execution_graph(trace_dir, root):
                     raise Unsupported("Numeric-directory-FD unlink is not yet supported")
                 relative = project_path(path, cwd, root)
                 if relative:
+                    mutations[relative].append(evidence)
                     job["writes"].pop(relative, None)
         proc["subtree"] = {pid}
         for child in proc["children"]:
@@ -264,18 +292,26 @@ def execution_graph(trace_dir, root):
             produced = set().union(*(processes[p]["touched"] for p in members))
             if any(target in processes[p]["touched"] for p in job["pids"] - members):
                 raise Unsupported(f"Multiple branches write the same target: {target}")
-            deps = {}
+            deps, metadata = {}, {}
             for p in sorted(members):
+                metadata.update(processes[p]["metadata"])
                 for path, evidence in processes[p]["reads"].items():
                     if path not in produced:
                         deps.setdefault(path, evidence)
-            targets[target] = {"dependencies": deps, "output_evidence": job["writes"][target],
+            targets[target] = {"dependencies": deps, "metadata": metadata, "output_evidence": job["writes"][target],
                                "job_pid": job_id, "processes": sorted(members)}
+    try:
+        fold_renames(targets, declared_paths, mutations)
+    except ValueError as exc:
+        raise Unsupported(str(exc)) from exc
     if not targets:
         raise Unsupported("No project output targets observed; cannot claim a complete successful check")
     process_summary = [{"pid": pid, "parent": parent.get(pid),
                         "executables": processes[pid]["executables"], "job_pid": job_for(pid)}
                        for pid in sorted(processes)]
+    for proc in process_summary:
+        if proc["pid"] in make_pids:
+            proc["make_reads"] = processes[proc["pid"]]["reads"]
     return targets, process_summary
 
 
@@ -346,9 +382,10 @@ def declaration_graph(database, root):
     return {target: entry for target, entry in targets.items() if target not in normalized_phony}
 
 
-def compare_dependencies(actual, declared):
+def compare_dependencies(actual, declared, build_definitions=None):
     """Compare dependencies within each observed target and retain the evidence."""
     findings = []
+    definitions = build_definitions or {}
     for target, item in sorted(actual.items()):
         observed = item["dependencies"]
         specified = declared.get(target, {}).get("dependencies", {})
@@ -357,16 +394,35 @@ def compare_dependencies(actual, declared):
                              "evidence": [observed[dep], item["output_evidence"]],
                              "declared_dependencies": sorted(specified)})
         for dep in sorted(set(specified) - set(observed)):
-            findings.append({"type": "REDUNDANT", "target": target, "dependency": dep,
-                             "evidence": [specified[dep]],
-                             "scope": "Not observed in this recipe job under this build configuration"})
+            row = {"type": "REDUNDANT", "target": target, "dependency": dep,
+                   "assessment": "CANDIDATE", "evidence": [specified[dep]],
+                   "scope": "No direct content read observed for this target and configuration"}
+            if dep in definitions:
+                row.update(review_reason="BUILD_DEFINITION", context_evidence=definitions[dep])
+            elif dep in item.get("metadata", {}):
+                row.update(review_reason="METADATA_OBSERVED", context_evidence=item["metadata"][dep])
+            findings.append(row)
     return findings
 
 
 def analyze(trace_dir, database, root):
-    actual, processes = execution_graph(trace_dir, root)
     declared = declaration_graph(database, root)
-    findings = compare_dependencies(actual, declared)
+    declared_paths = set(declared)
+    for rule in declared.values():
+        declared_paths.update(rule["dependencies"])
+        declared_paths.update(rule["order_only"])
+    actual, processes = execution_graph(trace_dir, root, declared_paths)
+    make_reads = next(p["make_reads"] for p in processes if "make_reads" in p)
+    build_definitions = {}
+    for line in Path(database).read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("MAKEFILE_LIST :="):
+            for name in shlex.split(line.partition(":=")[2]):
+                path = project_path(name, root, root)
+                if path in make_reads:
+                    build_definitions[path] = make_reads[path]
+    compared = compare_dependencies(actual, declared, build_definitions)
+    candidates = [row for row in compared if "review_reason" in row]
+    findings = [row for row in compared if "review_reason" not in row]
     actual_edges = [{"target": target, "dependency": dep, "kind": ("ACTUAL_RENAME_SOURCE" if evidence["operation"].startswith("rename") else "ACTUAL_READ_OPEN"),
                      "evidence": evidence}
                     for target, item in sorted(actual.items())
@@ -375,7 +431,8 @@ def analyze(trace_dir, database, root):
                        "evidence": evidence}
                       for target, item in sorted(declared.items())
                       for dep, evidence in sorted(item["dependencies"].items())]
-    return {"findings": findings, "actual_graph": actual_edges,
+    publications = {target: item["publications"] for target, item in actual.items() if "publications" in item}
+    return {"findings": findings, "review_candidates": candidates, "publications": publications, "actual_graph": actual_edges,
             "declared_graph": declared_edges, "processes": processes,
             "observed_targets": sorted(actual), "filter": "Project-local paths only"}
 
@@ -401,7 +458,7 @@ def full_check(fixture, output, clean_command="make clean", build_command="make 
         raise ValueError("Output must be outside the fixture")
     if output.exists() and any(output.iterdir()):
         raise ValueError("Use a fresh empty output directory to preserve old evidence")
-    if any(path.is_symlink() for path in fixture.rglob("*")):
+    if any(path.is_symlink() for path in source_files(fixture)):
         raise Unsupported("Symlink-aware resolution is not yet in this teaching profile")
     build = shlex.split(build_command)
     clean = shlex.split(clean_command)
@@ -415,15 +472,15 @@ def full_check(fixture, output, clean_command="make clean", build_command="make 
     start = time.monotonic()
     try:
         project, traces = output / "project", output / "trace"
-        shutil.copytree(fixture, project, ignore=shutil.ignore_patterns(".git", ".env", ".env.*", "work", "__pycache__"))
+        report["workspace"] = prepare_project(fixture, project, timeout)
         traces.mkdir()
         report["input_sha256"] = {path.relative_to(project).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-                                  for path in sorted(project.rglob("*")) if path.is_file()}
+                                  for path in sorted(source_files(project)) if path.is_file()}
         report["clean_exit_code"] = execute(clean, project, output / "clean.log", output / "clean-stderr.log", timeout)
         if report["clean_exit_code"] != 0:
             raise ValueError("Clean command failed; cannot claim a clean-build analysis")
         database = output / "make-db.txt"
-        traced = ["strace", "-ff", "-s", "4096", "-o", str(traces / "t"),
+        traced = ["strace", "-ff", "-ttt", "-s", "4096", "-o", str(traces / "t"),
                   "-e", "trace=%file,%process,pipe,pipe2,socketpair", build[0], "-p", *build[1:]]
         report["trace_command"] = traced
         report["build_exit_code"] = execute(traced, project, database, output / "build-stderr.log", timeout)
@@ -431,12 +488,13 @@ def full_check(fixture, output, clean_command="make clean", build_command="make 
             raise ValueError("Traced build failed; partial traces are not a successful dependency check")
         result = analyze(traces, database, project.as_posix())
         report.update({"status": "SUCCEEDED", "findings": result["findings"],
+                       "review_candidates": result["review_candidates"], "publications": result["publications"],
                        "observed_targets": result["observed_targets"]})
         for name, key in [("actual-graph.json", "actual_graph"), ("declared-graph.json", "declared_graph"), ("processes.json", "processes")]:
             (output / name).write_text(json.dumps(result[key], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         report["artifacts"] = {"actual_graph": "actual-graph.json", "declared_graph": "declared-graph.json",
                                "processes": "processes.json", "make_database": "make-db.txt", "trace_directory": "trace"}
-    except TimeoutError as exc:
+    except (TimeoutError, subprocess.TimeoutExpired) as exc:
         report.update(status="TIMED_OUT", error_code="TIMEOUT", error=str(exc))
     except (ValueError, OSError) as exc:
         report.update(status="FAILED", error_code="UNSUPPORTED" if isinstance(exc, Unsupported) else "CHECK_FAILED", error=str(exc))
