@@ -95,3 +95,14 @@ def test_declared_rename_source_remains_a_direct_make_target(tmp_path):
     assert report['findings'] == [] and report['observed_targets'] == ['app', 'intermediate']
     graph = json.loads((out/'actual-graph.json').read_text())
     assert {(x['target'], x['dependency']) for x in graph} == {('app','intermediate'),('intermediate','input')}
+
+
+def test_tracked_exclusion_cannot_silently_change_clean_checkout(tmp_path):
+    project = tmp_path/'repo'
+    project.mkdir()
+    git(project, 'init', '-q')
+    (project/'.env').write_text('fixture')
+    git(project, 'add', '.env')
+    git(project, '-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'track')
+    result = full_check(project, tmp_path/'out')
+    assert result['status'] == 'FAILED' and 'Tracked input conflicts' in result['error']

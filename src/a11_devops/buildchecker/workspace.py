@@ -38,6 +38,10 @@ def prepare_project(fixture, project, timeout):
         return proc.stdout
 
     head = git(fixture, 'rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
+    for raw in git(fixture, 'ls-files', '-z').split(b'\0'):
+        path = Path(os.fsdecode(raw))
+        if raw and EXCLUDED('', list(path.parts)) and (fixture / path).exists():
+            raise ValueError('Tracked input conflicts with workspace exclusions: ' + str(path))
     git(fixture, 'clone', '--no-local', '--no-recurse-submodules', '--no-checkout',
         '--', str(fixture), str(project))
     git(project, 'update-ref', '--no-deref', 'HEAD', head)

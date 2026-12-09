@@ -24,8 +24,8 @@ def fold_renames(targets, declared_paths, mutations):
         producer = targets[source]['output_evidence']
         changes = mutations[source]
         if (len(changes) != 2 or producer not in changes or move not in changes
-                or 'time_us' not in producer or 'time_us' not in move
-                or producer['time_us'] >= move['time_us']):
+                or 'end_us' not in producer or 'time_us' not in move
+                or producer['end_us'] >= move['time_us']):
             raise ValueError(f'Ambiguous file generation at rename of {source} to {target}')
         pending[target] = source
 

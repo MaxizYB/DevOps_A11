@@ -1,4 +1,4 @@
-"""Small, auditable GNU Make/strace detector for the E6 teaching profile.
+"""GNU Make / strace dependency detector for pinned Git trees and source archives.
 
 The execution model uses successful read-open observations, not proof of byte
 reads. Unsupported trace patterns fail explicitly. This is not the paper tool.
@@ -90,8 +90,11 @@ def trace_events(path):
             pending = None
         match = CALL.match(raw)
         if match:
+            duration = re.search(r" <(\d+)\.(\d{6})>$", raw)
+            end = (stamp + int(duration[1]) * 1_000_000 + int(duration[2])
+                   if stamp is not None and duration else None)
             events.append({"call": match[1], "args": split_args(match[2]),
-                           "return": int(match[3]), "line": number, "raw": raw, "time_us": stamp})
+                           "return": int(match[3]), "line": number, "raw": raw, "time_us": stamp, "end_us": end})
     if pending:
         raise Unsupported(f"Incomplete syscall at end of {path.name}")
     return events
@@ -198,6 +201,8 @@ def execution_graph(trace_dir, root, declared_paths=()):
                         "line": event["line"], "pid": pid, "operation": name}
             if event["time_us"] is not None:
                 evidence["time_us"] = event["time_us"]
+            if event["end_us"] is not None:
+                evidence["end_us"] = event["end_us"]
             if name in {"pipe", "pipe2", "socketpair"}:
                 proc["ipc"] = True
             elif name == "chdir" and ret == 0:
@@ -405,9 +410,9 @@ def compare_dependencies(actual, declared, build_definitions=None):
     return findings
 
 
-def analyze(trace_dir, database, root):
+def analyze(trace_dir, database, root, source_paths=()):
     declared = declaration_graph(database, root)
-    declared_paths = set(declared)
+    declared_paths = set(declared).union(source_paths)
     for rule in declared.values():
         declared_paths.update(rule["dependencies"])
         declared_paths.update(rule["order_only"])
@@ -480,13 +485,13 @@ def full_check(fixture, output, clean_command="make clean", build_command="make 
         if report["clean_exit_code"] != 0:
             raise ValueError("Clean command failed; cannot claim a clean-build analysis")
         database = output / "make-db.txt"
-        traced = ["strace", "-ff", "-ttt", "-s", "4096", "-o", str(traces / "t"),
+        traced = ["strace", "-ff", "-ttt", "-T", "-s", "4096", "-o", str(traces / "t"),
                   "-e", "trace=%file,%process,pipe,pipe2,socketpair", build[0], "-p", *build[1:]]
         report["trace_command"] = traced
         report["build_exit_code"] = execute(traced, project, database, output / "build-stderr.log", timeout)
         if report["build_exit_code"] != 0:
             raise ValueError("Traced build failed; partial traces are not a successful dependency check")
-        result = analyze(traces, database, project.as_posix())
+        result = analyze(traces, database, project.as_posix(), report["input_sha256"])
         report.update({"status": "SUCCEEDED", "findings": result["findings"],
                        "review_candidates": result["review_candidates"], "publications": result["publications"],
                        "observed_targets": result["observed_targets"]})
