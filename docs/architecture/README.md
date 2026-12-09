@@ -9,6 +9,8 @@ flowchart LR
   Gateway --> BuildChecker
   Gateway --> EChecker
   Gateway --> MDFixer
+  BuildChecker & EChecker & MDFixer -->|申请固定阶段执行| Draft
+  Draft -->|已验证的 image_id| Workers[一次性项目执行容器]
   Gateway --> Artifacts
   Gateway -. metrics .-> Prometheus
   EChecker -. metrics .-> Prometheus
@@ -23,6 +25,6 @@ flowchart LR
 - `mdfixer/`：候选补丁及独立验证，保留 RD。
 - `common/`：请求、产物、路径、运行身份、HTTP transport、指标。
 
-共享 `/course/data` 和 `/course/work` 保留输入及运行原件；HTTP 只传控制信息和产物引用。API 默认回环绑定，角色没有宿主机端口。当前单 Worker 串行，适合有限资源。DRAFT 具有 Docker socket 管理权限，仅限可信输入的私有环境。还没有完成 DRAFT 产出镜像作为下游工具链的交接、通用 C/Make 支持、分布式调度及自动容灾。
+共享 `/course/data` 和 `/course/work` 保留输入及运行原件；HTTP 只传控制信息和产物引用。API 默认回环绑定，角色没有宿主机端口。当前单 Worker 串行，适合有限资源。DRAFT 具有 Docker socket 管理权限，仅限可信输入的私有环境。三个下游角色在 DRAFT 验证的项目镜像里执行检测、修复与复检，每轮保存引擎实际创建的容器和镜像 ID。执行范围为已适配的可信 C/Make 项目。[环境交接决策](../adr/0007-verified-project-environment.md)
 
 当前协议仍为 `e11e12-1` / `e14-compose-1`，为了历史客户端兼容保留原 wire 名称，而非课程代码组织名称。详见 [API](../api/README.md) 和 [ADR](../adr/0006-product-engineering.md)。

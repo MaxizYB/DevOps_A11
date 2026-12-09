@@ -1,6 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Internal stage request common fields",
+  "title": "A11 internal stage request",
+  "if": {"required": ["candidate"]},
+  "then": {"not": {"required": ["image_id"]}},
+  "else": {"required": ["image_id"]},
   "type": "object",
   "required": ["project", "out", "job_id", "trace_id", "project_profile"],
   "properties": {
@@ -8,6 +11,7 @@
     "out": {"type": "string", "minLength": 1},
     "job_id": {"type": "string", "minLength": 1},
     "trace_id": {"type": "string", "minLength": 1},
+    "image_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "project_profile": {"enum": ["teaching", "cjson"]}
   }
 }

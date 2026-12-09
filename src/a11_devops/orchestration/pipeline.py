@@ -14,6 +14,7 @@ from pathlib import Path
 
 PORTS = {'buildchecker': 18081, 'echecker': 18082, 'draft': 18083, 'mdfixer': 18084}
 from a11_devops.common.paths import ROOT
+from a11_devops.draft.execution import image_id
 
 
 class DownstreamFailure(ValueError):
@@ -169,22 +170,23 @@ def execute(request, out, *, job_id=None, trace_id=None, role_call=None):
                        out / 'draft-response.json')
         stage('draft', target_sha, drafted)
 
-        base_full = invoke('buildchecker', payload(base, out / 'baseline-full'), out / 'baseline-response.json')
-        target_full = invoke('buildchecker', payload(target, out / 'target-full'), out / 'target-response.json')
+        image = image_id(drafted.get('image_id'))
+        base_full = invoke('buildchecker', payload(base, out / 'baseline-full', image_id=image), out / 'baseline-response.json')
+        target_full = invoke('buildchecker', payload(target, out / 'target-full', image_id=image), out / 'target-response.json')
         stage('full-check', base_sha, {'base': base_full, 'target': target_full})
 
-        increment = invoke('echecker', payload(target, out / 'incremental', base=container_path(base),
+        increment = invoke('echecker', payload(target, out / 'incremental', image_id=image, base=container_path(base),
                                             baseline_graph=container_path(out / 'baseline-full/actual-graph.json'),
                                             target_findings=container_path(out / 'target-full/findings.json'),
                                             target_commit=target_sha), out / 'incremental-response.json')
         stage('incremental-check', target_sha, increment)
 
-        repair = invoke('mdfixer', payload(target, out / 'repair-work',
+        repair = invoke('mdfixer', payload(target, out / 'repair-work', image_id=image,
                                         report=increment['report'], report_sha256=increment['sha256'],
                                         target_commit=target_sha), out / 'repair-response.json')
         stage('repair', target_sha, repair)
 
-        final = invoke('buildchecker', payload(target, out / 'final-full'), out / 'recheck-response.json')
+        final = invoke('buildchecker', payload(target, out / 'final-full', image_id=image), out / 'recheck-response.json')
         missing = [x for x in final['result']['findings'] if x['type'] == 'MISSING']
         if missing:
             raise ValueError(f'Recheck has {len(missing)} missing dependencies')

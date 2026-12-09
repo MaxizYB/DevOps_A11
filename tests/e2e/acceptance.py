@@ -23,6 +23,26 @@ def free_port():
         sock.bind(('127.0.0.1', 0))
         return str(sock.getsockname()[1])
 
+def require_project_environment(dataset):
+    """Both revisions need a system header that only the candidate recipe installs."""
+    repo = dataset / 'repo'
+    request = json.loads((dataset / 'request.json').read_text())
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=repo, text=True).strip()
+    git('checkout', '--detach', request['base'])
+    helper = repo / 'helper.c'
+    helper.write_text('#include <a11_job_environment.h>\n' + helper.read_text())
+    git('commit', '-am', 'Require the candidate-only build dependency')
+    request['base'] = git('rev-parse', 'HEAD')
+    git('cherry-pick', request['target'])
+    request['target'] = git('rev-parse', 'HEAD')
+    candidate = dataset / 'candidate.Dockerfile'
+    candidate.write_text(candidate.read_text().replace(
+        'RUN make app', 'RUN touch /usr/local/include/a11_job_environment.h\nRUN make app'))
+    save(dataset / 'request.json', request)
+    return request
+
+
 def run(out, image, monitoring=True):
     out=out.resolve()
     if not out.is_relative_to(ROOT/'work') or out.exists():
@@ -59,7 +79,12 @@ def run(out, image, monitoring=True):
     try:
         command([sys.executable,'-m','a11_devops.dev.prepare','--container-paths','--dataset-name','acceptance',
                  '--python-image','python:3.13-slim@sha256:f82c96458eedc847b233e582eb31336f4954b39cae020b6dcf5b3ed0e5cbcd74'], 'prepare')
-        request=json.loads((out/'data/acceptance/request.json').read_text())
+        request=require_project_environment(out/'data/acceptance')
+        # Negative control: the same header lookup fails with the platform GCC.
+        probe = command(['docker','run','--rm','--network=none','--entrypoint=gcc',image,
+                         '-E','-x','c','-include','a11_job_environment.h','/dev/null'],
+                        'platform-header-control', required=False)
+        assert probe == 1 and 'a11_job_environment.h: No such file' in (out/'platform-header-control.log').read_text()
         command(dc+['config','--quiet'],'compose-config')
         command(dc+['up','-d','--wait','--wait-timeout','150'],'compose-up')
         if monitoring:
@@ -88,6 +113,15 @@ def run(out, image, monitoring=True):
             if scenario!='down':
                 runtime=out/'work/microservice-jobs'/state['job_id']/'evidence/runtime'
                 save(out/(scenario+'-runtime-verified.json'),verify(runtime))
+                evidence = out/scenario/'downloads'
+                environment = json.loads((evidence/'environment.json').read_text())
+                verified = json.loads((evidence/'draft.json').read_text())['data']['result']['verification']['image_id']
+                workers = environment['executions']
+                assert [w['stage'] for w in workers] == [
+                    'baseline-full', 'target-full', 'incremental', 'repair-work', 'final-full']
+                assert environment['draft_image_used_by_downstream'] and all(
+                    w['image_id'] == verified and w['job_id'] == state['job_id'] for w in workers)
+                assert len({w['container_id'] for w in workers}) == 5
                 findings=json.loads((out/scenario/'check.json').read_text())
                 expected=[{'type':'REDUNDANT','target':'main.o','dependency':'unused.h'}]
                 actual=sorted((f['type'],f['target'],f['dependency']) for f in findings['findings_after'])

@@ -65,7 +65,7 @@ def classify_failure(text):
         return "INFRASTRUCTURE"
     return "OTHER_BUILD_ERROR"
 
-def auto_build(fixture, candidate, output, expected_output, timeout=300, verify_timeout=30):
+def auto_build(fixture, candidate, output, expected_output, timeout=300, verify_timeout=30, *, stage_tools=False):
     if os.name != "posix":
         raise ValueError("Run inside the Linux service container")
     fixture, candidate, output = Path(fixture).resolve(), Path(candidate).resolve(), Path(output).resolve()
@@ -97,6 +97,15 @@ def auto_build(fixture, candidate, output, expected_output, timeout=300, verify_
             iteration = output / f"iter-{number:02d}"
             iteration.mkdir()
             path = iteration / "Dockerfile"
+            if number == 2 and stage_tools:
+                # The project recipe must build first. Instrument the resulting
+                # environment before running and handing off this exact image ID.
+                (iteration / "Dockerfile.candidate").write_text(dockerfile, encoding="utf-8")
+                dockerfile = dockerfile.rstrip() + (
+                    "\nRUN apt-get -o Acquire::Retries=3 update && "
+                    "apt-get -o Acquire::Retries=3 install -y --no-install-recommends git strace "
+                    "&& rm -rf /var/lib/apt/lists/*\n"
+                )
             path.write_text(dockerfile, encoding="utf-8")
             tag = f"e6-draft-replay:{run_id}-{number}"
             command = ["docker", "build", "--progress=plain", "-f", str(path), "-t", tag, str(project)]
@@ -122,7 +131,7 @@ def auto_build(fixture, candidate, output, expected_output, timeout=300, verify_
                       "--pids-limit", "64", "--cidfile", str(cid_path), image_id]
             code = execute(verify, output / "verify.log", output / "verify-stderr.log", verify_timeout)
             actual = (output / "verify.log").read_text(encoding="utf-8")
-            report["verification"] = {"command": verify, "exit_code": code, "expected_output": expected_output,
+            report["verification"] = {"command": verify, "image_id": image_id, "exit_code": code, "expected_output": expected_output,
                                       "actual_output": actual, "output_matches": actual.rstrip("\r\n") == expected_output}
             if code != 0 or not report["verification"]["output_matches"]:
                 raise ValueError("Program verification failed: nonzero exit or unexpected output")

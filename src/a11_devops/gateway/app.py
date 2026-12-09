@@ -54,7 +54,7 @@ def role_call(role, payload, evidence):
         retry = False
         upstream = None
         try:
-            with opener.open(request, timeout=660 if role == 'draft' else 120) as response:
+            with opener.open(request, timeout=660 if role == 'draft' else 270) as response:
                 result = json.load(response)
             if result['status'] != 'SUCCEEDED':
                 raise ValueError('Role returned an unexpected state')
@@ -131,10 +131,17 @@ def publish(result, runtime, out):
         shutil.copyfile(patch, out / 'candidate.patch')
         add(out / 'candidate.patch')
         built = read('draft.json')['data']['result']
+        executions = [read(name)['execution'] for name in (
+            'baseline-response.json', 'target-response.json', 'incremental-response.json',
+            'repair-response.json', 'recheck-response.json')]
+        verified = built['verification']['image_id']
+        if any(row['image_id'] != verified or row['job_id'] != job_id or
+               row['trace_id'] != result['trace_id'] for row in executions):
+            raise ValueError('Downstream execution differs from verified job environment')
         environment = dict(
             draft_image_ids=[item['image_id'] for item in built['attempts'] if 'image_id' in item],
             roles={role: os.environ.get('A11_RUNTIME_IMAGE') for role in ('draft', 'buildchecker', 'echecker', 'mdfixer')},
-            draft_image_used_by_downstream=False,
+            draft_image_used_by_downstream=True, executions=executions,
         )
         save(out / 'environment.json', environment)
         add(out / 'environment.json')

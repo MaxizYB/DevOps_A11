@@ -51,7 +51,6 @@ services:
     environment:
       <<: *environment
       A11_ROLE: buildchecker
-    cap_add: [SYS_PTRACE]
   echecker:
     <<: *common
     command: [python3, -m, a11_devops.common.role_server]
