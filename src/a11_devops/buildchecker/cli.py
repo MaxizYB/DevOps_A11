@@ -4,6 +4,7 @@ import json
 from . import __version__
 from .smoke import run_smoke
 from .fullcheck import full_check
+from .rd_review import review_rd
 
 
 def opened_header(trace: str, header: str = "config.h") -> bool:
@@ -27,6 +28,11 @@ def build_parser():
     full.add_argument("--build-command", default="make app")
     full.add_argument("--timeout", type=int, default=120)
     full.add_argument("--fail-on-findings", action="store_true")
+    review = sub.add_parser("review-rd", help="Compare a single edited prerequisite with clean rebuilds")
+    for field in ("fixture", "out", "target", "dependency", "changed-input"):
+        review.add_argument("--" + field, required=True)
+    review.add_argument("--makefile", default="Makefile")
+    review.add_argument("--timeout", type=int, default=120)
     return parser
 
 def main(argv=None):
@@ -41,6 +47,11 @@ def main(argv=None):
     try:
         if args.timeout <= 0:
             raise ValueError("Timeout must be positive")
+        if args.cmd == "review-rd":
+            result = review_rd(args.fixture, args.out, args.target, args.dependency,
+                               args.changed_input, args.makefile, args.timeout)
+            print(json.dumps(result, indent=2))
+            return 0
         result = full_check(args.fixture, args.out, args.clean_command, args.build_command, args.timeout)
     except (ValueError, OSError) as exc:
         print(json.dumps({"status": "FAILED", "error": str(exc)}, ensure_ascii=False))
