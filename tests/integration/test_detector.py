@@ -19,7 +19,7 @@ def test_component_gate(case, tmp_path):
     elif case=='build-failed':
         (source/'config.h').unlink()
     elif case=='unsupported':
-        makefile.write_text('app: main.c\n\tcp main.c one; cp main.c two\n.PHONY: clean\nclean:\n\trm -f one two\n')
+        makefile.write_text('app: main.c\n\ttee one two < main.c > /dev/null\n.PHONY: clean\nclean:\n\trm -f one two\n')
     elif case=='timeout':
         makefile.write_text('app: main.c\n\tsleep 10\n\tcp main.c app\n.PHONY: clean\nclean:\n\trm -f app\n')
     out=tmp_path/'evidence'

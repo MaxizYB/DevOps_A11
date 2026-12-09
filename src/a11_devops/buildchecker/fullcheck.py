@@ -17,7 +17,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = "0.2.0-teaching"
+from . import __version__ as VERSION
 QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
 CALL = re.compile(r'^(\w+)\((.*)\)\s+=\s+(-?\d+)(?:\s|$)')
 
@@ -121,12 +121,44 @@ def load_processes(trace_dir):
     return processes, parent, make_pids
 
 
+def output_groups(job, root_pid, processes):
+    """Partition only at process-tree forks with independent output-producing branches."""
+    outputs = job["writes"]
+
+    def split(pid, members, names):
+        if len(names) == 1:
+            yield names[0], members
+            return
+        partitions = []
+        covered = set()
+        for child in processes[pid]["children"]:
+            branch = processes[child]["subtree"]
+            owned = [name for name in names if outputs[name]["pid"] in branch]
+            if owned:
+                partitions.append((child, branch, owned))
+                covered.update(branch)
+        # Reads by an ancestor or an output-less sibling cannot be assigned.
+        # A pipe at the fork can transmit data between otherwise distinct writers.
+        if (any(processes[p]["reads"] or processes[p]["touched"] or processes[p]["ipc"]
+                for p in members - covered) or not partitions):
+            raise Unsupported(f"Recipe job {root_pid} has multiple final outputs with ambiguous inputs")
+        for child, branch, owned in partitions:
+            yield from split(child, branch, owned)
+
+    yield from split(root_pid, job["pids"], list(outputs))
+
+
 def execution_graph(trace_dir, root):
     processes, parent, make_pids = load_processes(trace_dir)
     if not root.startswith("/"):
         raise ValueError("Project root must be an absolute Linux path")
     root = posixpath.normpath(root)
     jobs, visited = {}, set()
+
+    for proc in processes.values():
+        proc.update(reads={}, touched=set(), children=[], ipc=False)
+    for child, owner in parent.items():
+        processes[owner]["children"].append(child)
 
     def job_for(pid):
         if pid in make_pids:
@@ -146,7 +178,7 @@ def execution_graph(trace_dir, root):
             return
         visited.add(pid)
         proc, cwd, job_id = processes[pid], inherited_cwd, job_for(pid)
-        job = jobs.setdefault(job_id, {"reads": {}, "writes": {}, "produced": set(), "pids": set()}) if job_id is not None else None
+        job = jobs.setdefault(job_id, {"writes": {}, "pids": set()}) if job_id is not None else None
         if job:
             job["pids"].add(pid)
         for event in proc["events"]:
@@ -155,7 +187,9 @@ def execution_graph(trace_dir, root):
                 continue  # Failed probes never become dependencies or children.
             evidence = {"source": "system_call", "trace_file": proc["trace_file"],
                         "line": event["line"], "pid": pid, "operation": name}
-            if name == "chdir" and ret == 0:
+            if name in {"pipe", "pipe2", "socketpair"}:
+                proc["ipc"] = True
+            elif name == "chdir" and ret == 0:
                 cwd = posixpath.normpath(posixpath.join(cwd, quoted_path(args[0])))
                 if pid in make_pids and cwd != root:
                     raise Unsupported("Make working directory differs from the project root; -C is not yet supported")
@@ -185,9 +219,9 @@ def execution_graph(trace_dir, root):
                     continue  # Make reading its database inputs is not compiler input.
                 if is_write:
                     job["writes"].setdefault(relative, evidence)
-                    job["produced"].add(relative)
+                    proc["touched"].add(relative)
                 elif "O_RDONLY" in flags:
-                    job["reads"].setdefault(relative, evidence)
+                    proc["reads"].setdefault(relative, evidence)
             elif name in {"rename", "renameat", "renameat2"} and job:
                 source_i, target_i = (0, 1) if name == "rename" else (1, 3)
                 for fd_i, path_i in ((0, 1), (2, 3)) if name != "rename" else ():
@@ -196,11 +230,12 @@ def execution_graph(trace_dir, root):
                 old = project_path(quoted_path(args[source_i]), cwd, root)
                 new = project_path(quoted_path(args[target_i]), cwd, root)
                 if old:
+                    if old not in job["writes"]:
+                        proc["reads"].setdefault(old, evidence)
                     job["writes"].pop(old, None)
-                    job["produced"].add(old)
                 if new:
                     job["writes"][new] = evidence
-                    job["produced"].add(new)
+                    proc["touched"].add(new)
             elif name in {"unlink", "unlinkat"} and job:
                 index = 0 if name == "unlink" else 1
                 path = quoted_path(args[index])
@@ -209,7 +244,9 @@ def execution_graph(trace_dir, root):
                 relative = project_path(path, cwd, root)
                 if relative:
                     job["writes"].pop(relative, None)
-        proc["final_cwd"] = cwd
+        proc["subtree"] = {pid}
+        for child in proc["children"]:
+            proc["subtree"].update(processes[child]["subtree"])
 
     roots = [pid for pid in processes if pid not in parent]
     if len(roots) != 1 or roots[0] not in make_pids:
@@ -221,15 +258,19 @@ def execution_graph(trace_dir, root):
     for job_id, job in jobs.items():
         if not job["writes"]:
             continue
-        if len(job["writes"]) > 1:
-            raise Unsupported(f"Recipe job {job_id} has multiple final outputs; needs a richer attribution model")
-        target, output_evidence = next(iter(job["writes"].items()))
-        if target in targets:
-            raise Unsupported(f"Multiple jobs write the same target: {target}")
-        deps = {path: evidence for path, evidence in job["reads"].items()
-                if path not in job["produced"] and path != target}
-        targets[target] = {"dependencies": deps, "output_evidence": output_evidence,
-                           "job_pid": job_id, "processes": sorted(job["pids"])}
+        for target, members in output_groups(job, job_id, processes):
+            if target in targets:
+                raise Unsupported(f"Multiple jobs write the same target: {target}")
+            produced = set().union(*(processes[p]["touched"] for p in members))
+            if any(target in processes[p]["touched"] for p in job["pids"] - members):
+                raise Unsupported(f"Multiple branches write the same target: {target}")
+            deps = {}
+            for p in sorted(members):
+                for path, evidence in processes[p]["reads"].items():
+                    if path not in produced:
+                        deps.setdefault(path, evidence)
+            targets[target] = {"dependencies": deps, "output_evidence": job["writes"][target],
+                               "job_pid": job_id, "processes": sorted(members)}
     if not targets:
         raise Unsupported("No project output targets observed; cannot claim a complete successful check")
     process_summary = [{"pid": pid, "parent": parent.get(pid),
@@ -326,7 +367,7 @@ def analyze(trace_dir, database, root):
     actual, processes = execution_graph(trace_dir, root)
     declared = declaration_graph(database, root)
     findings = compare_dependencies(actual, declared)
-    actual_edges = [{"target": target, "dependency": dep, "kind": "ACTUAL_READ_OPEN",
+    actual_edges = [{"target": target, "dependency": dep, "kind": ("ACTUAL_RENAME_SOURCE" if evidence["operation"].startswith("rename") else "ACTUAL_READ_OPEN"),
                      "evidence": evidence}
                     for target, item in sorted(actual.items())
                     for dep, evidence in sorted(item["dependencies"].items())]
@@ -369,7 +410,7 @@ def full_check(fixture, output, clean_command="make clean", build_command="make 
     output.mkdir(parents=True, exist_ok=True)
     report = {"status": "RUNNING", "detector": "BUILDCHECKER_TEACHING", "detector_version": VERSION,
               "trace_id": "e6-" + uuid.uuid4().hex, "findings": [],
-              "scope": "Single Make process; one final output per recipe job; successful read-open observations",
+              "scope": "Single Make process; outputs attributable to independent process subtrees; successful read-open observations",
               "build_command": build, "clean_command": clean}
     start = time.monotonic()
     try:
@@ -383,7 +424,7 @@ def full_check(fixture, output, clean_command="make clean", build_command="make 
             raise ValueError("Clean command failed; cannot claim a clean-build analysis")
         database = output / "make-db.txt"
         traced = ["strace", "-ff", "-s", "4096", "-o", str(traces / "t"),
-                  "-e", "trace=%file,%process", build[0], "-p", *build[1:]]
+                  "-e", "trace=%file,%process,pipe,pipe2,socketpair", build[0], "-p", *build[1:]]
         report["trace_command"] = traced
         report["build_exit_code"] = execute(traced, project, database, output / "build-stderr.log", timeout)
         if report["build_exit_code"] != 0:

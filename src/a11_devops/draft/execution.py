@@ -80,7 +80,16 @@ def docker(*args, timeout=30):
 def execute(role, data):
     if role not in ROLES:
         raise ValueError('Unknown execution role')
-    record = json.loads(registration(data['job_id']).read_text())
+    path = registration(data['job_id'])
+    if data.get('prepared') is True:
+        configured = image_id(os.environ.get('A11_PREPARED_IMAGE_ID'))
+        if configured != data['image_id']:
+            raise ValueError('Prepared image differs from the operator configuration')
+        runtime = ROOT / 'work' / 'microservice-jobs' / data['job_id'] / 'evidence/runtime'
+        if runtime.resolve(strict=True) != runtime:
+            raise ValueError('Invalid prepared job directory')
+        register(data, configured, runtime)
+    record = json.loads(path.read_text())
     out, paths = worker_paths(role, data, record)
     # Bind sources are interpreted by the daemon, in host coordinates.
     mounts = json.loads(docker('inspect', '--format', '{{json .Mounts}}', os.environ['HOSTNAME']))

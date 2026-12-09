@@ -6,6 +6,7 @@ x-common: &common
   working_dir: /course
   environment: &environment
     A11_ROOT: /course
+    A11_PREPARED_IMAGE_ID: ${A11_PREPARED_IMAGE_ID:-}
     PYTHONDONTWRITEBYTECODE: "1"
   volumes:
     - ${A11_ROOT_DIR:-..}/data:/course/data

@@ -1,5 +1,6 @@
 """Boundary tests use independent miniature syscall transcripts."""
 import tempfile
+import pytest
 import unittest
 from pathlib import Path
 from a11_devops.buildchecker.fullcheck import (
@@ -171,3 +172,16 @@ class TestFullCheck(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_parallel_outputs_keep_evidence_even_when_both_read_same_path(tmp_path):
+    (tmp_path / 't.1').write_text('execve("/usr/bin/make", [], []) = 0\nfork() = 2\n')
+    (tmp_path / 't.2').write_text('fork() = 3\nfork() = 4\n')
+    for pid, name in ((3, 'left'), (4, 'right')):
+        (tmp_path / f't.{pid}').write_text(f'open("shared", O_RDONLY) = 3\nopen("{name}", O_CREAT|O_WRONLY) = 4\n')
+    targets, _ = execution_graph(tmp_path, '/src')
+    assert {t: info['dependencies']['shared']['pid'] for t, info in targets.items()} == {'left':3, 'right':4}
+    with (tmp_path / 't.2').open('a') as f:
+        f.write('pipe2([3, 4], 0) = 0\n')
+    with pytest.raises(Unsupported, match='ambiguous'):
+        execution_graph(tmp_path, '/src')
