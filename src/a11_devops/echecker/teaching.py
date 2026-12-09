@@ -1,6 +1,7 @@
 """Restricted explicit C/Make dependency scan."""
 import re,time
 from a11_devops.common.process import run
+from a11_devops.echecker.preprocessor import preprocessor_lines
 
 def declarations(p):
     text=(p/'Makefile').read_text()
@@ -16,14 +17,25 @@ def declarations(p):
         graph[target]=sorted(set(dep.split()))
     return graph,variables.get('CFLAGS','')
 
+
+def dependency_cache_key(files, recipes, flags, compiler):
+    """Record the source set, preprocessor directives and build configuration."""
+    return {
+        'directives': {name: preprocessor_lines(text) for name, text in files.items()},
+        'recipes': recipes,
+        'flags': flags,
+        'compiler': compiler,
+    }
+
+
 def scan(p, old=None):
     start=time.perf_counter(); declared,flags=declarations(p)
     if flags not in ['-O0','-O1','-O0 -DMODE=1']: raise ValueError('UNSUPPORTED_FLAGS')
     # Conservative invalidation: all local preprocessor lines, source set and recipes.
     files={x.name:x.read_text() for x in sorted(p.glob('*')) if x.suffix in ['.c','.h']}
-    key={'directives':{n:[l for l in t.splitlines() if l.lstrip().startswith('#')] for n,t in files.items()},
-         'recipes':[l for l in (p/'Makefile').read_text().splitlines() if l.startswith('\t')],
-         'flags':flags,'compiler':run(['gcc','--version'],p).splitlines()[0]}
+    recipes = [line for line in (p/'Makefile').read_text().splitlines() if line.startswith('\t')]
+    compiler = run(['gcc', '--version'], p).splitlines()[0]
+    key = dependency_cache_key(files, recipes, flags, compiler)
     actual={}; refreshed=[]; reused=[]
     for target,source in [('main.o','main.c'),('helper.o','helper.c')]:
         if old and old['key']==key and target in old['actual']:

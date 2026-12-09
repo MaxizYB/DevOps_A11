@@ -9,6 +9,8 @@ __pycache__/
 /*.tar.gz
 /*.zip
 /docs/papers/*
+/*.pptx
+/本地资料/
 
 # Local input, run evidence and build output
 /work/

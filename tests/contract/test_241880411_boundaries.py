@@ -179,6 +179,8 @@ class Student241880411HTTPBoundaries(unittest.TestCase):
         self.assertEqual(code, 202, original)
         self.assertEqual(original['status'], 'QUEUED')
         self.assertEqual(original['schema_version'], 'e11e12-1')
+        self.assertIsInstance(original['trace_id'], str)
+        self.assertTrue(original['trace_id'])
         code, replay = self.post(copy.deepcopy(self.request))
         self.assertEqual(code, 202)
         self.assertEqual(replay['job_id'], original['job_id'])
@@ -190,7 +192,9 @@ class Student241880411HTTPBoundaries(unittest.TestCase):
         self.schedule.assert_called_once()
         code, _, state = self.exchange('GET', '/v1/jobs/' + original['job_id'])
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(state)['status'], 'QUEUED')
+        state = json.loads(state)
+        self.assertEqual(state['status'], 'QUEUED')
+        self.assertEqual(state['trace_id'], original['trace_id'])
 
     def test_repo_outside_data_creates_no_job(self):
         self.assert_rejected(dict(self.request, repo=str(pipeline.ROOT)), 'under data/')

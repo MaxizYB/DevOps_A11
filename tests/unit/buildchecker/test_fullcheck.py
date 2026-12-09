@@ -2,7 +2,32 @@
 import tempfile
 import unittest
 from pathlib import Path
-from a11_devops.buildchecker.fullcheck import Unsupported, analyze, declaration_graph, execution_graph
+from a11_devops.buildchecker.fullcheck import (
+    Unsupported, analyze, compare_dependencies, declaration_graph, execution_graph,
+)
+
+
+def test_header_declared_on_the_wrong_target_yields_two_distinct_findings():
+    read = {"source": "trace", "line": 3}
+    write = {"source": "trace", "line": 4}
+    rule = {"source": "make_database", "line": 8}
+    actual = {
+        "main.o": {"dependencies": {"config.h": read}, "output_evidence": write},
+        "helper.o": {"dependencies": {}},
+    }
+    declared = {
+        "main.o": {"dependencies": {}},
+        "helper.o": {"dependencies": {"config.h": rule}},
+    }
+
+    findings = compare_dependencies(actual, declared)
+    assert sorted((f["target"], f["type"], f["dependency"]) for f in findings) == [
+        ("helper.o", "REDUNDANT", "config.h"),
+        ("main.o", "MISSING", "config.h"),
+    ]
+    assert {f["target"]: f["evidence"] for f in findings} == {
+        "helper.o": [rule], "main.o": [read, write],
+    }
 
 
 class TestFullCheck(unittest.TestCase):

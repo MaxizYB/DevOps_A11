@@ -8,6 +8,12 @@ from a11_devops.orchestration import reference as pipeline
 from a11_devops.gateway import server
 
 class Contracts(unittest.TestCase):
+    def test_v1_job_state_declares_trace_id_deprecated_and_required(self):
+        path = Path(__file__).resolve().parents[2] / 'contracts/public/job-state.schema.json'
+        schema = json.loads(path.read_text(encoding='utf-8'))
+        self.assertIn('trace_id', schema['required'])
+        self.assertIs(schema['properties']['trace_id']['deprecated'], True)
+
     def report(self):return {'schema_version':'e11e12-1','kind':'incremental-check','commit':'a'*40,'status':'SUCCEEDED'}
     def test_accept_current_report(self):pipeline.check_envelope(self.report(),'a'*40,'incremental-check')
     def test_reject_old_commit(self):

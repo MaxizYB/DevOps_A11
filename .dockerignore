@@ -4,6 +4,7 @@
 !.env.example
 work
 # runtime inputs and course archives are not built into the product image
+本地资料
 data
 docs
 labs

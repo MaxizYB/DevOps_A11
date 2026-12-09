@@ -6,7 +6,12 @@
   "properties": {
     "schema_version": {"const": "e11e12-1"},
     "job_id": {"type": "string", "minLength": 1},
-    "trace_id": {"type": "string", "minLength": 1},
+    "trace_id": {
+      "type": "string",
+      "minLength": 1,
+      "deprecated": true,
+      "description": "Required in v1 for clients that correlate execution evidence. Use job_id to look up job status."
+    },
     "status": {"enum": ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "TIMED_OUT"]},
     "queued_at": {"type": "string"},
     "started_at": {"type": ["string", "null"]},
