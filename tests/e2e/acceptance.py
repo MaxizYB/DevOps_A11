@@ -53,6 +53,8 @@ def run(out, image, monitoring=True):
     env=dict(os.environ,A11_ROOT=str(out),A11_ROOT_DIR=str(out),A11_IMAGE=image,
              COMPOSE_PROJECT_NAME=project,A11_API_PORT=free_port(),A11_PROM_PORT=free_port(),A11_GRAFANA_PORT=free_port())
     env['GRAFANA_ADMIN_PASSWORD'] = secrets.token_urlsafe(24)
+    env['A11_PREPARED_IMAGE_ID'] = subprocess.check_output(
+        ['docker','image','inspect','--format','{{.Id}}',image], text=True).strip()
     dc=['docker','compose','-p',project,'-f',str(ROOT/'deploy/compose.yaml')]
     if monitoring: dc+=['--profile','monitoring']
     base='http://127.0.0.1:'+env['A11_API_PORT']
@@ -133,6 +135,18 @@ def run(out, image, monitoring=True):
             wait_query('final-success-count','a11_jobs_total{job="a11-api",status="succeeded"}',2)
             wait_query('final-failed-count','a11_jobs_total{job="a11-api",status="failed"}',1)
             wait_query('final-api-up','up{job="a11-api"}',1)
+        # Only main.o is requested; its inputs are present in the prepared image.
+        for steps in (['target-check'], ['target-check', 'baseline-check']):
+            custom = dict(mode='custom', repo=request['repo'], target=request['target'],
+                          make_targets=['main.o'], steps=steps)
+            if 'baseline-check' in steps:
+                custom['base'] = request['base']
+            folder = out / ('custom-' + str(len(steps)))
+            collect(base, custom, project + folder.name, folder, 240)
+            env_report = json.loads((folder/'downloads/environment.json').read_text())
+            assert env_report['source'] == 'prepared' and env_report['image_id'] == env['A11_PREPARED_IMAGE_ID']
+            assert [r['stage'] for r in env_report['executions']] == ['target-full', 'baseline-full'][:len(steps)]
+            assert (folder/'downloads/target-full/actual-graph.json').is_file()
         summary['passed']=True
     except Exception as exc:
         summary['error']=str(exc)

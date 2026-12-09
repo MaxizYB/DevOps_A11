@@ -5,7 +5,7 @@ B11_SOURCE = '7b45b9c04686f3aefe861bb1d8a17aa63c969f23'
 
 def metadata():
     digest=hashlib.sha256()
-    files=sorted(SOURCE_ROOT.rglob('*.py'))
+    files=sorted([*SOURCE_ROOT.rglob('*.py'), SOURCE_ROOT/'orchestration/workflows.json'])
     for path in files:
         digest.update(path.relative_to(SOURCE_ROOT).as_posix().encode()+b'\0'+path.read_bytes()+b'\0')
     commit=os.environ.get('A11_SOURCE_COMMIT')

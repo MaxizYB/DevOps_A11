@@ -15,7 +15,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from a11_devops.common.paths import ROOT
 from a11_devops.orchestration.pipeline import DownstreamFailure, execute, host_path
 from a11_devops.common.artifacts import artifact, save
-from a11_devops.common.contracts import validate_request
+from a11_devops.orchestration.plans import validate_plan as validate_input
 from a11_devops.gateway.server import Store, make_server
 from a11_devops.common.telemetry import Metrics, log
 
@@ -31,14 +31,6 @@ STAGES = {
 MAX_ATTEMPTS = 3
 opener = build_opener(ProxyHandler({}))
 metrics = Metrics('a11_jobs', 'service="api"')
-
-
-def validate_input(request):
-    validate_request(request)
-    if request['mode'] != 'e12':
-        raise ValueError('The microservice API accepts mode=e12')
-    if request.get('build_timeout', 600) > 600:
-        raise ValueError('build_timeout must be at most 600 seconds')
 
 
 def role_call(role, payload, evidence):
@@ -114,7 +106,8 @@ def publish(result, runtime, out):
         return descriptor
 
     if result['status'] == 'SUCCEEDED':
-        repair = read('repair.json')['data']
+        names = {stage['name'] for stage in result['stages']}
+        repair = read('repair.json')['data'] if 'repair' in names else None
         for stage in result['stages']:
             name = stage['name']
             path = out / (name + '.json')
@@ -125,24 +118,43 @@ def publish(result, runtime, out):
                                         findings=envelope['data']['result']['result']['findings'])
             save(path, envelope)
             exported['stages'].append(dict(name=name, artifact=add(path)))
-        patch = host_path(repair['patch'])
-        if not patch.is_relative_to(runtime) or hashlib.sha256(patch.read_bytes()).hexdigest() != repair['sha256']:
-            raise ValueError('Patch is outside this job or changed')
-        shutil.copyfile(patch, out / 'candidate.patch')
-        add(out / 'candidate.patch')
-        built = read('draft.json')['data']['result']
-        executions = [read(name)['execution'] for name in (
-            'baseline-response.json', 'target-response.json', 'incremental-response.json',
-            'repair-response.json', 'recheck-response.json')]
-        verified = built['verification']['image_id']
+        if repair:
+            patch = host_path(repair['patch'])
+            if not patch.is_relative_to(runtime) or hashlib.sha256(patch.read_bytes()).hexdigest() != repair['sha256']:
+                raise ValueError('Patch is outside this job or changed')
+            shutil.copyfile(patch, out / 'candidate.patch')
+            add(out / 'candidate.patch')
+        built = read('draft.json')['data']['result'] if 'draft' in names else None
+        order = {'baseline-check': ['baseline-response.json'], 'target-check': ['target-response.json'],
+                 'full-check': ['baseline-response.json', 'target-response.json'],
+                 'incremental-check': ['incremental-response.json'], 'repair': ['repair-response.json'],
+                 'recheck': ['recheck-response.json']}
+        executions = [read(file)['execution'] for stage in result['stages'] for file in order.get(stage['name'], [])]
+        verified = built['verification']['image_id'] if built else os.environ['A11_PREPARED_IMAGE_ID']
         if any(row['image_id'] != verified or row['job_id'] != job_id or
                row['trace_id'] != result['trace_id'] for row in executions):
-            raise ValueError('Downstream execution differs from verified job environment')
+            raise ValueError('Downstream execution differs from the job environment')
         environment = dict(
-            draft_image_ids=[item['image_id'] for item in built['attempts'] if 'image_id' in item],
+            image_id=verified, source='draft' if built else 'prepared',
+            draft_image_ids=[item['image_id'] for item in (built or {}).get('attempts', []) if 'image_id' in item],
             roles={role: os.environ.get('A11_RUNTIME_IMAGE') for role in ('draft', 'buildchecker', 'echecker', 'mdfixer')},
-            draft_image_used_by_downstream=True, executions=executions,
+            draft_image_used_by_downstream=bool(built and executions), executions=executions,
         )
+        if read('request.json').get('mode') == 'custom':
+            for worker in executions:
+                if worker['role'] != 'buildchecker':
+                    continue
+                folder = runtime / worker['stage']
+                files = [folder / n for n in ('findings.json', 'actual-graph.json', 'declared-graph.json',
+                         'processes.json', 'make-db.txt', 'clean.log', 'build-stderr.log')]
+                files.extend(sorted((folder / 'trace').glob('t.*')))
+                for src in files:
+                    if src.resolve(strict=True) != src or not src.is_file():
+                        raise ValueError('Unexpected BuildChecker evidence path')
+                    dest = out / src.relative_to(runtime)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src, dest)
+                    add(dest)
         save(out / 'environment.json', environment)
         add(out / 'environment.json')
     else:
@@ -157,7 +169,9 @@ def publish(result, runtime, out):
 def run(request, out, job_id, trace_id):
     log('api', 'job_started', job_id=job_id, trace_id=trace_id)
     runtime = out / 'runtime'
-    request = dict(request, base=request['base'].lower(), target=request['target'].lower())
+    request = dict(request, target=request['target'].lower())
+    if 'base' in request:
+        request['base'] = request['base'].lower()
     result = execute(request, runtime, job_id=job_id, trace_id=trace_id, role_call=role_call)
     return publish(result, runtime, out)
 

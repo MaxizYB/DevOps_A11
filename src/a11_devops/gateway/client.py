@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from a11_devops.gateway.reference_client import artifact_name, exchange, save
 
-STAGES = ['draft', 'full-check', 'incremental-check', 'repair', 'recheck']
+from a11_devops.orchestration.plans import steps_for
 
 
 def collect(base, request, key, out, timeout, expected_error=None):
@@ -53,10 +53,13 @@ def collect(base, request, key, out, timeout, expected_error=None):
         return state
     if state['status'] != 'SUCCEEDED':
         raise ValueError(f'Expected success: {state.get("error")}')
-    if (manifest['base_commit'], manifest['target_commit']) != (request['base'].lower(), request['target'].lower()):
+    stages = steps_for(request)
+    if manifest['target_commit'] != request['target'].lower() or (
+            any(s in stages for s in ('baseline-check', 'full-check'))
+            and manifest['base_commit'] != request['base'].lower()):
         raise ValueError('Manifest commits differ from the request')
-    if [stage['name'] for stage in manifest['stages']] != STAGES:
-        raise ValueError('Expected all five stages in order')
+    if [stage['name'] for stage in manifest['stages']] != stages:
+        raise ValueError('Completed stages differ from the submitted order')
 
     descriptors = {}
     for item in manifest['artifacts']:
@@ -77,22 +80,25 @@ def collect(base, request, key, out, timeout, expected_error=None):
         name = stage['name']
         filename = name + '.json'
         envelope = json.loads((out / 'downloads' / filename).read_text())
-        commit = manifest['base_commit'] if name == 'full-check' else manifest['target_commit']
+        commit = manifest['base_commit'] if name in ('full-check', 'baseline-check') else manifest['target_commit']
         if (descriptors[filename] != stage['artifact']
                 or (envelope['job_id'], envelope['trace_id'], envelope['commit'], envelope['status'])
                     != (*identity, commit, 'SUCCEEDED')):
             raise ValueError(f'Stage identity mismatch: {name}')
-    repair = json.loads((out / 'downloads' / 'repair.json').read_text())['data']
-    if repair['sha256'] != descriptors['candidate.patch']['sha256']:
-        raise ValueError('Published patch differs from repair output')
-    incremental = json.loads((out / 'downloads' / 'incremental-check.json').read_text())['data']
-    final = json.loads((out / 'downloads' / 'recheck.json').read_text())['data']
-    missing = [row for row in incremental['findings'] if row['type'] == 'MISSING']
-    if (not missing or final['validation']['accepted'] is not True
-            or any(row['type'] == 'MISSING' for row in final['findings'])):
-        raise ValueError('Expected a missing dependency and a successful repair')
-    save(out / 'check.json', dict(job_id=identity[0], trace_id=identity[1], artifacts=len(descriptors),
-                                 missing_before=missing, findings_after=final['findings']))
+    checks = dict(job_id=identity[0], trace_id=identity[1], artifacts=len(descriptors), stages=stages)
+    if 'repair' in stages:
+        repair = json.loads((out / 'downloads' / 'repair.json').read_text())['data']
+        if repair['sha256'] != descriptors['candidate.patch']['sha256']:
+            raise ValueError('Published patch differs from repair output')
+    if 'recheck' in stages:
+        incremental = json.loads((out / 'downloads' / 'incremental-check.json').read_text())['data']
+        final = json.loads((out / 'downloads' / 'recheck.json').read_text())['data']
+        missing = [row for row in incremental['findings'] if row['type'] == 'MISSING']
+        if (not missing or final['validation']['accepted'] is not True
+                or any(row['type'] == 'MISSING' for row in final['findings'])):
+            raise ValueError('Expected a missing dependency and a successful repair')
+        checks.update(missing_before=missing, findings_after=final['findings'])
+    save(out / 'check.json', checks)
     return state
 
 

@@ -58,7 +58,10 @@ def run_local(data, *, reserved=False):
     project = local(data['project'])
     out = local(data['out'])
     profile = data.get('project_profile', 'teaching')
-    profile_scan, profile_patch, profile_validate, targets, build_command = profile_tools(profile)
+    if ROLE == 'buildchecker' and profile == 'make':
+        build_command = ' '.join(['make', *data['make_targets']])
+    else:
+        profile_scan, profile_patch, profile_validate, targets, build_command = profile_tools(profile)
     mark_safe(project)
     if out.exists() and not (reserved and out.is_dir() and not any(out.iterdir())):
         raise ValueError('Output already exists')

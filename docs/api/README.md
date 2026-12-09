@@ -1,8 +1,8 @@
 # 平台 API
 
-正式 Gateway 仍使用既有 `e11e12-1` wire 版本。`POST /v1/jobs` 请求只有 `idempotency_key` 与 `input`，input 的 `mode` 固定 `e12`，包含服务端 `/course/data/` 下的仓库及候选路径、不同的完整 base/target SHA、可选 project_profile、预期输出、正有限构建时限（不超过 600 秒）。cjson 还需独立失败候选路径。历史请求模式 `e11-a/e11-b` 只供离线参考，不是正式网关模式。
+正式 Gateway 仍使用既有 `e11e12-1` wire 版本。`POST /v1/jobs` 请求只有 `idempotency_key` 与 `input`，默认完整流程使用 `mode=e12`，客户端指定阶段使用 `mode=custom`。原 e12 请求包含服务端 `/course/data/` 下的仓库及候选路径、不同的完整 base/target SHA、可选 project_profile、预期输出、正有限构建时限（不超过 600 秒）。cjson 还需独立失败候选路径。历史请求模式 `e11-a/e11-b` 只供离线参考，不是正式网关模式。
 
-接口：`GET /health`、`POST /v1/jobs`（202）、`GET /v1/jobs/{id}`、`GET /v1/jobs/{id}/artifacts`、`GET /v1/jobs/{id}/files/{path}`、`GET /metrics`。同键同输入复用，冲突 409。业务失败返回状态而非成功产物；失败日志保留在服务端。成功任务公开五阶段、补丁和 environment 共七项，客户端下载时校验字节数和 SHA256。内部 `POST /v1/run` 由网关调用，不提供公网入口。
+接口：`GET /health`、`POST /v1/jobs`（202）、`GET /v1/jobs/{id}`、`GET /v1/jobs/{id}/artifacts`、`GET /v1/jobs/{id}/files/{path}`、`GET /metrics`。同键同输入复用，冲突 409。业务失败返回状态而非成功产物；失败日志保留在服务端。默认 e12 成功任务公开五阶段、补丁和 environment 共七项，客户端下载时校验字节数和 SHA256。内部 `POST /v1/run` 由网关调用，不提供公网入口。
 
 `contracts/public/` 和 `contracts/internal/` 描述产品协议。运行时由 `common/contracts.py`、Gateway、角色处理器和客户端实现业务一致性验证；JSON Schema 是结构契约，并非所有互字段与存储校验的替代。历史 E2 与编排契约见 `docs/course/contracts/`。
 
@@ -24,3 +24,29 @@
 | 阶段服务 → DRAFT 执行入口 | 内网 `POST /v1/execute/{role}` 接受本轮已登记的任务、镜像和固定阶段目录。DRAFT 代为创建容器，返回角色结果和 `execution`，其中实际 `image_id` 来自 Docker 容器检查。 |
 
 成功任务的 `environment.json` 保留服务镜像标签 `roles`、DRAFT 项目镜像列表和交接布尔值，增加 `executions`。其中五条记录分别是基线全量、目标全量、增量、修复验证、最终复检，可以逐条核对镜像 ID、容器 ID 和任务身份。旧报告中 `false` 仍是当时的实测结论。缺失镜像、错误身份、执行失败会使本轮任务失败。直接调用旧版内部接口的调用方需随平台更新。[内部请求 Schema](../../contracts/internal/stage-request.schema.json)
+
+## 客户端自定义阶段
+
+`POST /v1/jobs` 的外层仍为 `idempotency_key` 和 `input`。例如，对登记在共享输入区的 Git 仓库做一次目标全量检测，input 可以写成：
+
+```json
+{
+  "mode": "custom",
+  "steps": ["target-check"],
+  "repo": "/course/data/http",
+  "target": "2343fd6b5214b2ded2cdcf76de2bf60903bb90cd",
+  "make_targets": ["test_g", "test_fast"]
+}
+```
+
+将 input 对象保存为 request.json，运行 `python -m a11_devops.gateway.client --url http://127.0.0.1:18280 --request request.json --key http-v294 --out work/http-v294`。客户端提交、轮询，然后校验每个下载的 SHA-256。查看 `downloads/target-full/findings.json` 和同目录下的两张图、Make 数据库及分进程 trace。下载的 `environment.json` 标识实际执行镜像。组内固定实验可以使用 SSH 本地端口转发访问服务器的回环端口。
+
+| 阶段 | 输入与产出 |
+|---|---|
+| draft | 从 candidate 验证镜像，可单独运行。 |
+| baseline-check / target-check | 分别分析 base 或 target 快照。默认 make profile 执行 make clean 和指定的 Make 目标。省略 make_targets 会执行默认目标。 |
+| full-check | 一步获得基线和目标两份全量报告。 |
+| incremental-check | 消费本任务已生成的基线图、目标报告，生成增量报告。 |
+| repair / recheck | 修复消费本任务的增量报告，复检消费修复后的快照。 |
+
+阶段按列表顺序调度。两次全量可交换顺序，重复产物、缺少生产者等情况在入队前返回 HTTP 400。通用 make profile 目前支持全量检测，增量和修复沿用 teaching/cjson 的既有能力。包含 draft 时，后续阶段使用它验证的镜像。省略 draft 时，运维在 Compose 环境设置 `A11_PREPARED_IMAGE_ID` 为本机已准备好 Make、strace 和项目依赖的不可变镜像 ID。worker 仍由内部执行器在独立容器中启动。已有 e12 请求使用 workflows.json 中的默认顺序。

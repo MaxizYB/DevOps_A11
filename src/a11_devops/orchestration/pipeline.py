@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 PORTS = {'buildchecker': 18081, 'echecker': 18082, 'draft': 18083, 'mdfixer': 18084}
+from a11_devops.orchestration.plans import steps_for
 from a11_devops.common.paths import ROOT
 from a11_devops.draft.execution import image_id
 
@@ -56,7 +57,10 @@ def command(argv, cwd, log, *, env=None):
 
 def validate_project_profile(project, profile):
     names = {p.name for p in project.glob('*.c')}
-    if profile == 'teaching':
+    if profile == 'make':
+        if not any((project / f).is_file() for f in ('GNUmakefile', 'makefile', 'Makefile')):
+            raise ValueError('GNU Make project requires a makefile')
+    elif profile == 'teaching':
         if names != {'main.c', 'helper.c'} or not (project / 'config.h').is_file():
             raise ValueError('Unsupported teaching project profile')
     elif profile == 'cjson':
@@ -130,11 +134,10 @@ def execute(request, out, *, job_id=None, trace_id=None, role_call=None):
     if not out.resolve().is_relative_to((ROOT / 'work').resolve()):
         raise ValueError('Output must be inside work/')
     repo = host_path(request['repo'])
-    candidate = host_path(request['candidate'])
-    profile = request.get('project_profile', 'teaching')
-    if not isinstance(profile, str) or profile not in {'teaching', 'cjson'}:
-        raise ValueError('Unsupported project profile: ' + str(profile))
-    if not repo.resolve().is_relative_to((ROOT / 'data').resolve()) or not candidate.resolve().is_relative_to((ROOT / 'data').resolve()):
+    plan = steps_for(request)
+    candidate = host_path(request['candidate']) if 'draft' in plan else None
+    profile = request.get('project_profile', 'make' if request.get('mode') == 'custom' else 'teaching')
+    if any(not p.is_relative_to((ROOT / 'data').resolve()) for p in (repo, candidate) if p):
         raise ValueError('Input project and candidate must be in data/')
     out.mkdir(parents=True)
     job = job_id or 'job-' + uuid.uuid4().hex
@@ -158,39 +161,56 @@ def execute(request, out, *, job_id=None, trace_id=None, role_call=None):
         base = out / 'base-project'
         target = out / 'target-project'
         logs = out / 'logs'
-        base_sha = snapshot(repo, request['base'], base, logs, profile)
+        base_sha = None
+        if 'baseline-check' in plan or 'full-check' in plan:
+            base_sha = snapshot(repo, request['base'], base, logs, profile)
+            result['base_commit'] = base_sha
         target_sha = snapshot(repo, request['target'], target, logs, profile)
-        result.update(base_commit=base_sha, target_commit=target_sha)
-        prepare_harness(request, target, candidate, out)
+        result['target_commit'] = target_sha
+        environment = {}
+        if 'draft' not in plan:
+            environment.update(image_id=image_id(os.environ.get('A11_PREPARED_IMAGE_ID')), prepared=True)
 
-        drafted = invoke('draft', payload(target, out / 'draft-build',
-                                        candidate=container_path(candidate),
-                                        expected_output=request.get('expected_output', '1'),
-                                        build_timeout=request.get('build_timeout', 600)),
-                       out / 'draft-response.json')
-        stage('draft', target_sha, drafted)
+        def build(project, folder, response):
+            options = {'make_targets': request.get('make_targets', [])} if profile == 'make' else {}
+            return invoke('buildchecker', payload(project, out / folder, **environment, **options),
+                          out / response)
 
-        image = image_id(drafted.get('image_id'))
-        base_full = invoke('buildchecker', payload(base, out / 'baseline-full', image_id=image), out / 'baseline-response.json')
-        target_full = invoke('buildchecker', payload(target, out / 'target-full', image_id=image), out / 'target-response.json')
-        stage('full-check', base_sha, {'base': base_full, 'target': target_full})
-
-        increment = invoke('echecker', payload(target, out / 'incremental', image_id=image, base=container_path(base),
-                                            baseline_graph=container_path(out / 'baseline-full/actual-graph.json'),
-                                            target_findings=container_path(out / 'target-full/findings.json'),
-                                            target_commit=target_sha), out / 'incremental-response.json')
-        stage('incremental-check', target_sha, increment)
-
-        repair = invoke('mdfixer', payload(target, out / 'repair-work', image_id=image,
-                                        report=increment['report'], report_sha256=increment['sha256'],
-                                        target_commit=target_sha), out / 'repair-response.json')
-        stage('repair', target_sha, repair)
-
-        final = invoke('buildchecker', payload(target, out / 'final-full', image_id=image), out / 'recheck-response.json')
-        missing = [x for x in final['result']['findings'] if x['type'] == 'MISSING']
-        if missing:
-            raise ValueError(f'Recheck has {len(missing)} missing dependencies')
-        stage('recheck', target_sha, {'result': final, 'remaining_missing': 0})
+        for name in plan:
+            commit = target_sha
+            if name == 'draft':
+                prepare_harness(request, target, candidate, out)
+                data = invoke('draft', payload(target, out / 'draft-build',
+                              candidate=container_path(candidate), expected_output=request.get('expected_output', '1'),
+                              build_timeout=request.get('build_timeout', 600)), out / 'draft-response.json')
+                environment['image_id'] = image_id(data.get('image_id'))
+            elif name == 'baseline-check':
+                commit = base_sha
+                data = build(base, 'baseline-full', 'baseline-response.json')
+            elif name == 'target-check':
+                data = build(target, 'target-full', 'target-response.json')
+            elif name == 'full-check':
+                commit = base_sha
+                data = {'base': build(base, 'baseline-full', 'baseline-response.json'),
+                        'target': build(target, 'target-full', 'target-response.json')}
+            elif name == 'incremental-check':
+                increment = invoke('echecker', payload(target, out / 'incremental', **environment,
+                                   base=container_path(base), baseline_graph=container_path(out / 'baseline-full/actual-graph.json'),
+                                   target_findings=container_path(out / 'target-full/findings.json'), target_commit=target_sha),
+                                   out / 'incremental-response.json')
+                data = increment
+            elif name == 'repair':
+                data = invoke('mdfixer', payload(target, out / 'repair-work', **environment, report=increment['report'],
+                              report_sha256=increment['sha256'], target_commit=target_sha), out / 'repair-response.json')
+            elif name == 'recheck':
+                final = build(target, 'final-full', 'recheck-response.json')
+                missing = [x for x in final['result']['findings'] if x['type'] == 'MISSING']
+                if missing:
+                    raise ValueError(f'Recheck has {len(missing)} missing dependencies')
+                data = {'result': final, 'remaining_missing': 0}
+            else:
+                raise ValueError(f'Unknown stage: {name}')
+            stage(name, commit, data)
         result['status'] = 'SUCCEEDED'
     except DownstreamFailure as exc:
         result.update(status='TIMED_OUT' if exc.details['code'] == 'DOWNSTREAM_TIMEOUT' else 'FAILED',
