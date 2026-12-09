@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from a11_devops.common.paths import ROOT
+from a11_devops.draft import execution
 from a11_devops.echecker.teaching import scan
 from a11_devops.mdfixer.teaching import patch, validate
 from a11_devops.draft.autobuild import auto_build
@@ -53,21 +54,14 @@ def profile_tools(profile):
     raise ValueError('Unsupported project profile: ' + str(profile))
 
 
-def run(data):
+def run_local(data, *, reserved=False):
     project = local(data['project'])
     out = local(data['out'])
     profile = data.get('project_profile', 'teaching')
     profile_scan, profile_patch, profile_validate, targets, build_command = profile_tools(profile)
     mark_safe(project)
-    if out.exists():
+    if out.exists() and not (reserved and out.is_dir() and not any(out.iterdir())):
         raise ValueError('Output already exists')
-    if ROLE == 'draft':
-        candidate = local(data['candidate'], 'data')
-        result = auto_build(project, candidate, out, data.get('expected_output', '1'),
-                            timeout=float(data.get('build_timeout', 600)))
-        if result['status'] != 'SUCCEEDED':
-            raise ValueError('DRAFT_' + result['status'] + ': ' + str(result.get('error')))
-        return {'status': 'SUCCEEDED', 'result': result, 'artifact': str(out / 'result.json')}
     if ROLE == 'buildchecker':
         result = full_check(project, out, build_command=build_command)
         if result['status'] != 'SUCCEEDED':
@@ -90,7 +84,7 @@ def run(data):
                                       if x['target'] in targets)
         if reference['status'] != 'SUCCEEDED' or normalize(current['findings']) != normalize(reference['findings']):
             raise ValueError('Incremental/full findings mismatch')
-        out.mkdir(parents=True)
+        out.mkdir(parents=True, exist_ok=reserved)
         save(out / 'baseline-cache.json', old)
         envelope = {'schema_version': 'e11e12-1', 'kind': 'incremental-check',
                     'status': 'SUCCEEDED', 'commit': data['target_commit'],
@@ -113,7 +107,7 @@ def run(data):
             raise ValueError('Report identity mismatch')
         if envelope.get('project_profile', 'teaching') != profile:
             raise ValueError('Report project profile mismatch')
-        out.mkdir(parents=True)
+        out.mkdir(parents=True, exist_ok=reserved)
         diff, edits = profile_patch(project, envelope['data'])
         if not diff:
             raise ValueError('No missing dependency to repair')
@@ -126,6 +120,29 @@ def run(data):
         return {'status': 'SUCCEEDED', 'patch': str(candidate),
                 'sha256': sha(candidate), 'validation': verdict}
     raise ValueError('Unknown role')
+
+
+def run_worker():
+    data = json.loads(sys.argv[1])
+    print(json.dumps(run_local(data, reserved=True)))
+
+
+def run(data):
+    if ROLE == 'draft':
+        if 'image_id' in data:
+            raise ValueError('DRAFT selects the verified image for a new job')
+        execution.registration(data['job_id'])
+        project = local(data['project'])
+        out = local(data['out'])
+        candidate = local(data['candidate'], 'data')
+        result = auto_build(project, candidate, out, data.get('expected_output', '1'),
+                            timeout=float(data.get('build_timeout', 600)), stage_tools=True)
+        if result['status'] != 'SUCCEEDED':
+            raise ValueError('DRAFT_' + result['status'] + ': ' + str(result.get('error')))
+        image = result['verification']['image_id']
+        execution.register(data, image, out.parent)
+        return {'status': 'SUCCEEDED', 'image_id': image, 'result': result, 'artifact': str(out / 'result.json')}
+    return execution.request_execution(ROLE, data)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -151,7 +168,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {'error': 'NOT_FOUND'})
 
     def do_POST(self):
-        if self.path != '/v1/run':
+        worker_role = self.path.removeprefix('/v1/execute/')
+        execute_worker = ROLE == 'draft' and worker_role in execution.ROLES and self.path.startswith('/v1/execute/')
+        if self.path != '/v1/run' and not execute_worker:
             self.reply(404, {'error': 'NOT_FOUND'})
             return
         start = time.monotonic()
@@ -164,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(value, dict):
                 raise ValueError('Request must be a JSON object')
             data = value
-            result = run(data)
+            result = execution.execute(worker_role, data) if execute_worker else run(data)
             METRICS.observe('succeeded', time.monotonic() - start)
             print(json.dumps({'role': ROLE, 'job_id': data.get('job_id'),
                               'trace_id': data.get('trace_id'), 'status': 'SUCCEEDED',

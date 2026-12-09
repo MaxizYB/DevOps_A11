@@ -56,7 +56,7 @@ class ServiceTests(unittest.TestCase):
                 status='SUCCEEDED', commit='a'*40, job_id='job-test', trace_id='trace-test',
                 project_profile='cjson', data={})))
             output = work/'output'
-            result = service.run(dict(project=str(project), out=str(output), project_profile='cjson',
+            result = service.run_local(dict(project=str(project), out=str(output), project_profile='cjson',
                 report=str(report), report_sha256=hashlib.sha256(report.read_bytes()).hexdigest(),
                 target_commit='a'*40, job_id='job-test', trace_id='trace-test'))
             self.assertEqual(result['status'], 'SUCCEEDED')
@@ -77,7 +77,7 @@ class ServiceTests(unittest.TestCase):
                 status='SUCCEEDED', commit='a'*40, job_id='job-test', trace_id='trace-test',
                 project_profile='teaching', data={})))
             with self.assertRaisesRegex(ValueError, 'profile mismatch'):
-                service.run(dict(project=str(project), out=str(work/'output'), project_profile='cjson',
+                service.run_local(dict(project=str(project), out=str(work/'output'), project_profile='cjson',
                     report=str(report), report_sha256=hashlib.sha256(report.read_bytes()).hexdigest(),
                     target_commit='a'*40, job_id='job-test', trace_id='trace-test'))
             profile_patch.assert_not_called()
@@ -111,7 +111,7 @@ class ServiceTests(unittest.TestCase):
             commit = subprocess.check_output(['git', '-C', str(target), 'rev-parse', 'HEAD'], text=True).strip()
             def run(role, project, folder, **extra):
                 with patch.object(service, 'ROLE', role):
-                    return service.run(dict(project=str(project), out=str(work/folder),
+                    return service.run_local(dict(project=str(project), out=str(work/folder),
                         project_profile='cjson', job_id='job-real', trace_id='trace-real',
                         target_commit=commit, **extra))
             run('buildchecker', base, 'baseline-full')
@@ -152,7 +152,7 @@ class ServiceTests(unittest.TestCase):
             report=work/'report.json';report.write_text('not json')
             project=work/'project';project.mkdir()
             with self.assertRaisesRegex(ValueError,'hash mismatch'):
-                service.run(dict(project=str(project),out=str(work/'output'),report=str(report),report_sha256='0'*64))
+                service.run_local(dict(project=str(project),out=str(work/'output'),report=str(report),report_sha256='0'*64))
             self.assertFalse((work/'output').exists())
 
 if __name__=='__main__':unittest.main()
