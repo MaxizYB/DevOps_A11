@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from a11_devops.echecker import teaching
 from tests.support import profile as lab
 
 
@@ -28,7 +29,7 @@ class Student231880027E11RefreshReuseTests(unittest.TestCase):
 
     def assert_reused_without_dependency_scan(self, previous):
         snapshot = copy.deepcopy(previous)
-        with patch.object(lab, 'run', wraps=lab.run) as commands:
+        with patch.object(teaching, 'run', wraps=teaching.run) as commands:
             report = lab.scan(self.project, previous)
         dependency_calls = [
             call.args[0] for call in commands.call_args_list
@@ -45,7 +46,11 @@ class Student231880027E11RefreshReuseTests(unittest.TestCase):
         return report
 
     def test_unchanged_reuses_both_targets_without_dependency_scan(self):
-        previous = lab.scan(self.project)
+        with patch.object(teaching, 'run', wraps=teaching.run) as commands:
+            previous = lab.scan(self.project)
+        scanned_sources = [call.args[0][-1] for call in commands.call_args_list
+                           if '-MM' in call.args[0]]
+        self.assertCountEqual(scanned_sources, ['main.c', 'helper.c'])
         self.assert_report(previous, self.actual, self.findings)
         report = self.assert_reused_without_dependency_scan(previous)
         self.assertEqual(report['commit'], previous['commit'])
@@ -110,6 +115,28 @@ class Student231880027E11RefreshReuseTests(unittest.TestCase):
         self.assertEqual(previous, snapshot)
         for name, content in inputs.items():
             self.assertEqual((self.project / name).read_bytes(), content)
+
+    def test_changed_include_continuation_replaces_the_cached_dependency(self):
+        for header in ('old.h', 'new.h'):
+            (self.project / header).write_text('/* dependency fixture */\n')
+        helper = self.project / 'helper.c'
+        source = '#include ' + '\\' + '\n"old.h"\n' + helper.read_text()
+        helper.write_text(source)
+        lab.commit(self.project, 'Include old.h on a continuation line')
+        baseline = teaching.scan(self.project)
+        self.assertEqual(baseline['actual']['helper.o'], ['helper.c', 'old.h'])
+
+        helper.write_text(source.replace('"old.h"', '"new.h"'))
+        lab.commit(self.project, 'Switch only the included header name')
+        incremental = teaching.scan(self.project, baseline)
+        fresh = teaching.scan(self.project)
+        expected = ['helper.c', 'new.h']
+        self.assertEqual(fresh['actual']['helper.o'], expected)
+        self.assertEqual(incremental['actual']['helper.o'], expected)
+        self.assertIn('helper.o', incremental['refreshed'])
+        self.assertEqual(incremental['findings'], fresh['findings'])
+        self.assertEqual(incremental['added'], [['MISSING', 'helper.o', 'new.h']])
+        self.assertEqual(incremental['resolved'], [['MISSING', 'helper.o', 'old.h']])
 
 
 if __name__ == '__main__':

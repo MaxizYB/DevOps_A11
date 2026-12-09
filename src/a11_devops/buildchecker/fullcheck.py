@@ -305,9 +305,8 @@ def declaration_graph(database, root):
     return {target: entry for target, entry in targets.items() if target not in normalized_phony}
 
 
-def analyze(trace_dir, database, root):
-    actual, processes = execution_graph(trace_dir, root)
-    declared = declaration_graph(database, root)
+def compare_dependencies(actual, declared):
+    """Compare dependencies within each observed target and retain the evidence."""
     findings = []
     for target, item in sorted(actual.items()):
         observed = item["dependencies"]
@@ -320,6 +319,13 @@ def analyze(trace_dir, database, root):
             findings.append({"type": "REDUNDANT", "target": target, "dependency": dep,
                              "evidence": [specified[dep]],
                              "scope": "Not observed in this recipe job under this build configuration"})
+    return findings
+
+
+def analyze(trace_dir, database, root):
+    actual, processes = execution_graph(trace_dir, root)
+    declared = declaration_graph(database, root)
+    findings = compare_dependencies(actual, declared)
     actual_edges = [{"target": target, "dependency": dep, "kind": "ACTUAL_READ_OPEN",
                      "evidence": evidence}
                     for target, item in sorted(actual.items())

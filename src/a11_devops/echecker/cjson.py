@@ -12,6 +12,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from a11_devops.echecker.preprocessor import preprocessor_lines
+
 TARGET = "cJSON_Utils.o"
 SOURCE = "cJSON_Utils.c"
 
@@ -47,16 +49,6 @@ def compile_command(project):
             flags.append(token)
         index += 1
     return argv, [argv[0], *flags, "-MM", "-MT", TARGET, SOURCE]
-
-
-def preprocessor_lines(text):
-    """Include continuation lines too; body-only edits may reuse dependencies."""
-    selected, continued = [], False
-    for line in text.splitlines():
-        if continued or line.lstrip().startswith("#"):
-            selected.append(line)
-            continued = line.rstrip().endswith("\\")
-    return selected
 
 
 def scan(project, old=None):
