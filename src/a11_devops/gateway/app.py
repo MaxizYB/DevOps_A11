@@ -142,6 +142,13 @@ def publish(result, runtime, out):
         )
         if read('request.json').get('mode') == 'custom':
             for worker in executions:
+                if worker['role'] == 'echecker' and result['project_profile'] == 'make':
+                    src = runtime / 'incremental/incremental-check.json'
+                    if src.resolve(strict=True) != src:
+                        raise ValueError('Unexpected EChecker report path')
+                    dest = out / 'incremental-report.json'
+                    shutil.copyfile(src, dest)
+                    add(dest)
                 if worker['role'] != 'buildchecker':
                     continue
                 folder = runtime / worker['stage']

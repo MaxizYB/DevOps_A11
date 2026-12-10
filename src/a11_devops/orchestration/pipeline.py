@@ -162,7 +162,7 @@ def execute(request, out, *, job_id=None, trace_id=None, role_call=None):
         target = out / 'target-project'
         logs = out / 'logs'
         base_sha = None
-        if 'baseline-check' in plan or 'full-check' in plan:
+        if any(s in plan for s in ('baseline-check', 'full-check', 'incremental-check')):
             base_sha = snapshot(repo, request['base'], base, logs, profile)
             result['base_commit'] = base_sha
         target_sha = snapshot(repo, request['target'], target, logs, profile)
@@ -194,9 +194,13 @@ def execute(request, out, *, job_id=None, trace_id=None, role_call=None):
                 data = {'base': build(base, 'baseline-full', 'baseline-response.json'),
                         'target': build(target, 'target-full', 'target-response.json')}
             elif name == 'incremental-check':
+                if profile == 'make':
+                    options = dict(make_targets=request.get('make_targets', []), base_commit=base_sha)
+                else:
+                    options = dict(baseline_graph=container_path(out / 'baseline-full/actual-graph.json'),
+                                   target_findings=container_path(out / 'target-full/findings.json'))
                 increment = invoke('echecker', payload(target, out / 'incremental', **environment,
-                                   base=container_path(base), baseline_graph=container_path(out / 'baseline-full/actual-graph.json'),
-                                   target_findings=container_path(out / 'target-full/findings.json'), target_commit=target_sha),
+                                   base=container_path(base), target_commit=target_sha, **options),
                                    out / 'incremental-response.json')
                 data = increment
             elif name == 'repair':

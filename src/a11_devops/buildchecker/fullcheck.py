@@ -159,7 +159,7 @@ def output_groups(job, root_pid, processes):
     yield from split(root_pid, job["pids"], list(outputs))
 
 
-def execution_graph(trace_dir, root, declared_paths=()):
+def execution_graph(trace_dir, root, declared_paths=(), *, allow_empty=False):
     processes, parent, make_pids = load_processes(trace_dir)
     if not root.startswith("/"):
         raise ValueError("Project root must be an absolute Linux path")
@@ -309,7 +309,7 @@ def execution_graph(trace_dir, root, declared_paths=()):
         fold_renames(targets, declared_paths, mutations)
     except ValueError as exc:
         raise Unsupported(str(exc)) from exc
-    if not targets:
+    if not targets and not allow_empty:
         raise Unsupported("No project output targets observed; cannot claim a complete successful check")
     process_summary = [{"pid": pid, "parent": parent.get(pid),
                         "executables": processes[pid]["executables"], "job_pid": job_for(pid)}
