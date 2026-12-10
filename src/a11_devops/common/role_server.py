@@ -79,7 +79,8 @@ def run_local(data, *, reserved=False):
                 raise ValueError('EChecker checkout/commit mismatch')
             out.mkdir(parents=True, exist_ok=reserved)
             current = incremental.check(base, project, data['make_targets'], out, data['cache_context'],
-                                        history=Path('/tmp/a11-history'), job=data['job_id'])
+                                        history=Path('/tmp/a11-history'), job=data['job_id'],
+                                        workspace=Path('/tmp/a11-ec-build'))
         else:
             baseline_graph = local(data['baseline_graph'])
             target_findings = local(data['target_findings'])

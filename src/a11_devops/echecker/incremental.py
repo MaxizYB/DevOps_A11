@@ -176,9 +176,8 @@ def identities(rows):
     return sorted([row['type'], row['target'], row['dependency']] for row in rows)
 
 
-def clean_state(base, where, goals, context, job):
+def clean_state(base, project, where, goals, context, job):
     where.mkdir()
-    project = where / 'project'
     sha = revision(base)
     # A new Git checkout contains no untracked objects from another build.
     git(base, 'clone', '--no-local', '--no-checkout', '--', str(base), str(project))
@@ -195,6 +194,7 @@ def clean_state(base, where, goals, context, job):
     findings, _, _ = verdict(project, goals, where, actual, reads)
     state = dict(format=FORMAT, commit=sha, context=context, commands=commands,
                  findings=identities(findings), actual=stamp(actual, sha, 'full', job))
+    shutil.copytree(project, where / 'project', symlinks=True)
     save(where / 'state.json', state)
     return state
 
@@ -222,8 +222,7 @@ def refresh_plan(files, directives, previous, commands, natural):
                 why.append('historical input changed')
             if header_set_changed and any(Path(p).suffix in SOURCES for p in deps):
                 why.append('header search candidates changed')
-        if item:
-            refreshed_inputs = sorted(set(item['dependencies']).intersection(natural))
+            refreshed_inputs = sorted(deps.intersection(natural))
             why.extend('upstream output rebuilt: ' + p for p in refreshed_inputs)
         if why:
             reasons[name] = why
@@ -262,8 +261,20 @@ def rebuild(project, commands, historical, observed, make_reads, reasons, names,
     return forced
 
 
-def check(base, target, goals, out, context, *, history=None, job='local'):
-    """Create or resume a private base, advance it, and publish state only on success."""
+def check(base, target, goals, out, context, *, history=None, job='local', workspace=None):
+    """Use one build path throughout: generated files can embed the absolute cwd."""
+    # Each container has a private /tmp. Direct library callers can choose an
+    # equally stable path when running concurrent local commit chains.
+    directory = workspace or out.parent / '.echecker-build'
+    directory.mkdir(mode=0o700)
+    try:
+        project = directory / 'project'
+        return advance(base, target, goals, out, dict(context, build_path=str(project)), history, job, project)
+    finally:
+        shutil.rmtree(directory)
+
+
+def advance(base, target, goals, out, context, history, job, project):
     started = time.monotonic()
     out.mkdir(parents=True, exist_ok=True)
     base_sha, target_sha = revision(base), revision(target)
@@ -276,12 +287,12 @@ def check(base, target, goals, out, context, *, history=None, job='local'):
     hit = previous is not None
     if not hit:
         history = out / 'cold-state'
-        previous = clean_state(base, history, goals, context, job)
+        previous = clean_state(base, project, history, goals, context, job)
+    else:
+        shutil.copytree(history / 'project', project, symlinks=True)
     baseline_ms = 0 if hit else round((time.monotonic() - started) * 1000)
     next_state = out / 'next-state'
     next_state.mkdir()
-    project = next_state / 'project'
-    shutil.copytree(history / 'project', project, symlinks=True)
     git(project, 'fetch', '--no-tags', '--', str(target), target_sha)
     git(project, 'checkout', '--detach', target_sha)
     names = tracked(project)
@@ -313,6 +324,7 @@ def check(base, target, goals, out, context, *, history=None, job='local'):
     current_ids = set(map(tuple, current))
     state = dict(format=FORMAT, commit=target_sha, context=context, commands=commands,
                  actual=active, findings=current)
+    shutil.copytree(project, next_state / 'project', symlinks=True)
     save(next_state / 'state.json', state)
     return dict(commit=target_sha, base_commit=base_sha, cache_hit=hit, baseline_ms=baseline_ms,
                 elapsed_ms=round((time.monotonic() - started) * 1000),

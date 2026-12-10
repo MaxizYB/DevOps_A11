@@ -103,3 +103,21 @@ def test_failed_target_leaves_no_publishable_state(tmp_path, versions):
         check(a, b, ['app'], out, {})
     assert not (out/'next-state/state.json').exists()
     assert (out/'natural/make.stderr').is_file()
+
+
+def test_generated_absolute_paths_survive_a_warm_checkout(tmp_path, versions):
+    repo, commit = versions
+    (repo/'Makefile').write_text(
+        'out: source-path input\n\tcat "$$(cat source-path)" > out\n'
+        'source-path: Makefile\n\tprintf "%s/input\\n" "$(CURDIR)" > source-path\n')
+    (repo/'input').write_text('first')
+    a = commit('one')
+    (repo/'input').write_text('second')
+    b = commit('two')
+    first = tmp_path/'first-run'
+    check(a, a, ['out'], first, {})
+    second = tmp_path/'second-run'
+    r = check(a, b, ['out'], second, {}, history=first/'next-state')
+    assert r['cache_hit']
+    assert (second/'next-state/project/out').read_text() == 'second'
+    assert r['actual']['out'] == ['input', 'source-path']
