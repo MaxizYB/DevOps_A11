@@ -11,6 +11,7 @@ from pathlib import Path
 
 from a11_devops.common.paths import ROOT
 from a11_devops.draft import execution
+from a11_devops.echecker import incremental
 from a11_devops.echecker.teaching import scan
 from a11_devops.mdfixer.teaching import patch, validate
 from a11_devops.draft.autobuild import auto_build
@@ -58,7 +59,7 @@ def run_local(data, *, reserved=False):
     project = local(data['project'])
     out = local(data['out'])
     profile = data.get('project_profile', 'teaching')
-    if ROLE == 'buildchecker' and profile == 'make':
+    if ROLE in ('buildchecker', 'echecker') and profile == 'make':
         build_command = ' '.join(['make', *data['make_targets']])
     else:
         profile_scan, profile_patch, profile_validate, targets, build_command = profile_tools(profile)
@@ -73,22 +74,29 @@ def run_local(data, *, reserved=False):
     if ROLE == 'echecker':
         base = local(data['base'])
         mark_safe(base)
-        baseline_graph = local(data['baseline_graph'])
-        target_findings = local(data['target_findings'])
-        old = profile_scan(base)
-        graph = json.loads(baseline_graph.read_text())
-        projected = {t: sorted({e['dependency'] for e in graph if e['target'] == t}) for t in targets}
-        if old['actual'] != projected:
-            raise ValueError('Baseline BuildChecker/GCC graph mismatch')
-        old['actual'] = projected
-        current = profile_scan(project, old)
-        reference = json.loads(target_findings.read_text())
-        normalize = lambda fs: sorted((x['type'], x['target'], x['dependency']) for x in fs
-                                      if x['target'] in targets)
-        if reference['status'] != 'SUCCEEDED' or normalize(current['findings']) != normalize(reference['findings']):
-            raise ValueError('Incremental/full findings mismatch')
-        out.mkdir(parents=True, exist_ok=reserved)
-        save(out / 'baseline-cache.json', old)
+        if profile == 'make':
+            if incremental.revision(base) != data['base_commit'] or incremental.revision(project) != data['target_commit']:
+                raise ValueError('EChecker checkout/commit mismatch')
+            out.mkdir(parents=True, exist_ok=reserved)
+            current = incremental.check(base, project, data['make_targets'], out, data['cache_context'],
+                                        history=Path('/tmp/a11-history'), job=data['job_id'])
+        else:
+            baseline_graph = local(data['baseline_graph'])
+            target_findings = local(data['target_findings'])
+            old = profile_scan(base)
+            graph = json.loads(baseline_graph.read_text())
+            projected = {t: sorted({e['dependency'] for e in graph if e['target'] == t}) for t in targets}
+            if old['actual'] != projected:
+                raise ValueError('Baseline BuildChecker/GCC graph mismatch')
+            old['actual'] = projected
+            current = profile_scan(project, old)
+            reference = json.loads(target_findings.read_text())
+            normalize = lambda fs: sorted((x['type'], x['target'], x['dependency']) for x in fs
+                                          if x['target'] in targets)
+            if reference['status'] != 'SUCCEEDED' or normalize(current['findings']) != normalize(reference['findings']):
+                raise ValueError('Incremental/full findings mismatch')
+            out.mkdir(parents=True, exist_ok=reserved)
+            save(out / 'baseline-cache.json', old)
         envelope = {'schema_version': 'e11e12-1', 'kind': 'incremental-check',
                     'status': 'SUCCEEDED', 'commit': data['target_commit'],
                     'job_id': data['job_id'], 'trace_id': data['trace_id'],

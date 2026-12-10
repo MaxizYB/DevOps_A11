@@ -1,10 +1,12 @@
 """Run fixed A11 stage commands in the verified project image on the local engine."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import uuid
+import tempfile
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -56,6 +58,8 @@ def worker_paths(role, data, record):
     stage_role, inputs = STAGES.get(output.name, (None, {}))
     if stage_role != role or output.parent != root or output.resolve() != output:
         raise ValueError('Unexpected stage output for this job')
+    if role == 'echecker' and record['project_profile'] == 'make':
+        inputs = {'project': 'target-project', 'base': 'base-project'}
     paths = []
     for field, relative in inputs.items():
         path = root / relative
@@ -68,6 +72,34 @@ def worker_paths(role, data, record):
             raise ValueError('Unexpected repair target')
         paths.append((makefile, 'rw'))
     return output, paths
+
+
+def cache_entry(work, context, commit):
+    if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit):
+        raise ValueError('Invalid history revision')
+    namespace = hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
+    return work / 'echecker-index' / namespace / commit
+
+
+def cached_state(work, entry):
+    if not entry.is_file():
+        return None
+    job, folder = json.loads(entry.read_text())
+    registration(job)
+    if folder not in ('cold-state', 'next-state'):
+        raise ValueError('Invalid EChecker history record')
+    path = work / 'microservice-jobs' / job / 'evidence/runtime/incremental' / folder
+    if path.resolve() != path:
+        raise ValueError('Unexpected EChecker history location')
+    return path if (path / 'state.json').is_file() else None
+
+
+def publish_state(entry, job, folder):
+    # Independent successful jobs racing for the same key have equivalent inputs.
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=entry.parent, delete=False) as file:
+        json.dump([job, folder], file)
+    os.replace(file.name, entry)
 
 
 def docker(*args, timeout=30):
@@ -98,7 +130,26 @@ def execute(role, data):
     args = ['--pull=never', '--network=none', '--cap-drop=ALL', '--security-opt=no-new-privileges',
             '--cpus=1', '--memory=768m', '--pids-limit=128', '--user=0:0', '--workdir=/tmp',
             '--env=A11_ROOT=' + str(ROOT), '--env=A11_ROLE=' + role]
-    if role == 'buildchecker':
+    independent = role == 'echecker' and record['project_profile'] == 'make'
+    if independent:
+        from a11_devops.echecker.incremental import FORMAT
+        request = json.loads((out.parent / 'request.json').read_text())
+        if (data['base_commit'] != request['base'] or data['target_commit'] != request['target']
+                or data['make_targets'] != request.get('make_targets', [])):
+            raise ValueError('EChecker inputs differ from registered request')
+        engine = hashlib.sha256()
+        for module in ('echecker/incremental.py', 'echecker/preprocessor.py',
+                       'buildchecker/fullcheck.py', 'buildchecker/lineage.py'):
+            engine.update((SOURCE_ROOT / module).read_bytes())
+        context = dict(format=FORMAT, detector=engine.hexdigest(), image=record['image_id'],
+                       repo=request['repo'], goals=data['make_targets'])
+        data = dict(data, cache_context=context)
+        base_entry = cache_entry(work, context, data['base_commit'])
+        target_entry = cache_entry(work, context, data['target_commit'])
+        prior = cached_state(work, base_entry)
+        if prior:
+            args.extend(['--volume', f'{host / prior.relative_to(work)}:/tmp/a11-history:ro'])
+    if role == 'buildchecker' or independent:
         args.append('--cap-add=SYS_PTRACE')
     for path, mode in [*paths, (out, 'rw')]:
         args.extend(['--volume', f'{host / path.relative_to(work)}:{path}:{mode}'])
@@ -116,6 +167,10 @@ def execute(role, data):
         reply = json.loads(docker('start', '--attach', cid, timeout=180))
         if docker('inspect', '--format', '{{.State.ExitCode}}', cid) != '0' or reply['status'] != 'SUCCEEDED':
             raise ValueError('Project worker failed')
+        if independent:
+            if (out / 'cold-state/state.json').is_file():
+                publish_state(base_entry, data['job_id'], 'cold-state')
+            publish_state(target_entry, data['job_id'], 'next-state')
         reply['execution'] = dict(image_id=actual, container_id=cid, job_id=data['job_id'],
                                   trace_id=data['trace_id'], role=role, stage=out.name)
         return reply

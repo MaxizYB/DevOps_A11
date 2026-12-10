@@ -55,7 +55,7 @@ def collect(base, request, key, out, timeout, expected_error=None):
         raise ValueError(f'Expected success: {state.get("error")}')
     stages = steps_for(request)
     if manifest['target_commit'] != request['target'].lower() or (
-            any(s in stages for s in ('baseline-check', 'full-check'))
+            any(s in stages for s in ('baseline-check', 'full-check', 'incremental-check'))
             and manifest['base_commit'] != request['base'].lower()):
         raise ValueError('Manifest commits differ from the request')
     if [stage['name'] for stage in manifest['stages']] != stages:

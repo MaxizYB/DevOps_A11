@@ -147,6 +147,19 @@ def run(out, image, monitoring=True):
             assert env_report['source'] == 'prepared' and env_report['image_id'] == env['A11_PREPARED_IMAGE_ID']
             assert [r['stage'] for r in env_report['executions']] == ['target-full', 'baseline-full'][:len(steps)]
             assert (folder/'downloads/target-full/actual-graph.json').is_file()
+        # A cold EC run and a continuation with BC actually stopped.
+        command(dc+['stop','buildchecker'], 'stop-buildchecker')
+        for index in range(2):
+            previous = request['base'] if index == 0 else request['target']
+            custom = dict(mode='custom', repo=request['repo'], target=request['target'],
+                          base=previous, make_targets=['main.o'], steps=['incremental-check'])
+            folder = out / f'independent-ec-{index}'
+            collect(base, custom, project + folder.name, folder, 240)
+            report = json.loads((folder/'downloads/incremental-report.json').read_text())['data']
+            assert report['base_commit'] == previous and report['cache_hit'] == bool(index)
+            assert 'main.c' in report['actual']['main.o']
+            if index:
+                assert not report['natural'] and not report['forced'] and report['reused'] == ['main.o']
         summary['passed']=True
     except Exception as exc:
         summary['error']=str(exc)

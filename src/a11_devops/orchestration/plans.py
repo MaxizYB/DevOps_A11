@@ -42,24 +42,27 @@ def validate_plan(request):
     if not isinstance(steps, list) or not steps or any(
             not isinstance(s, str) or s not in PRODUCTS for s in steps):
         raise ValueError('steps must list known workflow stages')
+    profile = request.get('project_profile', 'make')
+    independent = profile == 'make' and 'incremental-check' in steps
     prepared = 'draft' not in steps
     available = {'environment'} if prepared else set()
     for step in steps:
         needs, produces = PRODUCTS[step]
+        if independent and step == 'incremental-check':
+            needs = ('environment',)
         missing = set(needs) - available
         if missing:
             raise ValueError(f'{step} requires earlier products: {sorted(missing)}')
         if available.intersection(produces):
             raise ValueError(f'{step} repeats a product in this workflow')
         available.update(produces)
-    profile = request.get('project_profile', 'make')
     if profile not in ('make', 'teaching', 'cjson'):
         raise ValueError('Unknown project_profile')
-    if profile == 'make' and any(s not in ('baseline-check', 'target-check', 'full-check') for s in steps):
-        raise ValueError('The make profile supports BuildChecker stages')
+    if profile == 'make' and any(s not in ('baseline-check', 'target-check', 'full-check', 'incremental-check') for s in steps):
+        raise ValueError('Unsupported stage for the make profile')
     if not data_path(request.get('repo'), 'repo').is_dir():
         raise ValueError('Repository does not exist')
-    for field in ['target'] + (['base'] if 'baseline' in available or 'base' in request else []):
+    for field in ['target'] + (['base'] if independent or 'baseline' in available or 'base' in request else []):
         if not isinstance(request.get(field), str) or not COMMIT_RE.fullmatch(request[field]):
             raise ValueError(f'{field} requires a full commit SHA')
     targets = request.get('make_targets', [])

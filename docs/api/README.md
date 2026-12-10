@@ -46,10 +46,10 @@
 | draft | 从 candidate 验证镜像，可单独运行。 |
 | baseline-check / target-check | 分别分析 base 或 target 快照。默认 make profile 执行 make clean 和指定的 Make 目标。省略 make_targets 会执行默认目标。 |
 | full-check | 一步获得基线和目标两份全量报告。 |
-| incremental-check | 消费本任务已生成的基线图、目标报告，生成增量报告。 |
+| incremental-check | make 模式接收 base 和 target，自建或复用基线。teaching/cjson 模式消费本任务的基线图和目标全量报告。 |
 | repair / recheck | 修复消费本任务的增量报告，复检消费修复后的快照。 |
 
-阶段按列表顺序调度。两次全量可交换顺序，重复产物、缺少生产者等情况在入队前返回 HTTP 400。通用 make profile 目前支持全量检测，增量和修复沿用 teaching/cjson 的既有能力。包含 draft 时，后续阶段使用它验证的镜像。省略 draft 时，运维在 Compose 环境设置 `A11_PREPARED_IMAGE_ID` 为本机已准备好 Make、strace 和项目依赖的不可变镜像 ID。worker 仍由内部执行器在独立容器中启动。已有 e12 请求使用 workflows.json 中的默认顺序。
+阶段按列表顺序调度。两次全量可交换顺序，重复产物、缺少生产者等情况在入队前返回 HTTP 400。通用 make profile 支持全量和独立增量检测。课程修复仍使用 teaching/cjson。包含 draft 时，后续阶段使用它验证的镜像。省略 draft 时，运维在 Compose 环境设置 `A11_PREPARED_IMAGE_ID` 为本机已准备好 Make、strace 和项目依赖的不可变镜像 ID。worker 仍由内部执行器在独立容器中启动。已有 e12 请求使用 workflows.json 中的默认顺序。
 
 ### BuildChecker 的证据与 RD 复核
 
@@ -66,3 +66,11 @@ PYTHONPATH=src python -m a11_devops.buildchecker review-rd \
 ```
 
 每组先做初始干净构建，再替换依赖内容、执行增量构建、清理并从头重建。两组使用同一绝对路径，分别保留和移除这条边。`review.json` 记录六个产物摘要和本次探针结论：保留边能跟上干净参考而删边留下旧产物为 REQUIRED_FOR_PROBE；删边后也能正确更新为 REDUNDANT_FOR_PROBE；改动未影响产物或对照不一致为 INCONCLUSIVE。每个阶段的命令输出保存在对应组目录。这个工具面向默认 GNU Make 目标、make clean、普通文件产物和可独立编辑的显式规则。
+
+### 独立运行 EChecker
+
+客户端提交一个 custom 任务，将 `steps` 设为 `["incremental-check"]`，`project_profile` 设为 `make`。输入同一 Git 仓库的 `repo`、两个完整提交 SHA（`base`、`target`），以及可选的 `make_targets`。使用已准备的不可变镜像时，只启动 api、echecker 和 draft（内部容器执行器）即可，例如 `docker compose up --no-deps -d draft echecker api`，需要与既有部署相同的 Compose 文件和环境变量。
+
+首次从干净的 base 检出运行带跟踪的强制构建，然后在保留产物和时间戳的副本上检出 target，运行普通 Make。后续请求按仓库、版本、镜像、检测器和构建目标查找成功状态，只读挂载命中的基线。清理历史作业后，下次请求自动重建缺失的基线。构建目录与原始分进程日志位于该作业的 `evidence/runtime/incremental/`；下载的 `incremental-report.json` 包含图、告警、每个产物的观察来源、自然重建、定向重建及复用情况。`baseline_ms` 为冷启动成本，`elapsed_ms` 包含该成本与本次增量分析，不含排队、容器启动及下载。
+
+当前支持单个 GNU Make 进程、能够按实际输出归属的文件目标。在 C/C++ 的简单编译命令上沿用实际宏和包含路径，用编译器补充头文件证据。报告将有独立 Make 配方的产物与编译器顺带写出的文件（如 .d）分列。无法归属的多输出、递归 Make、创建软链接等情况可能返回不支持。常规检测无需 BuildChecker，独立全量对照可另行提交 `target-check`。
