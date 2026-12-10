@@ -99,6 +99,8 @@ def publish_state(entry, job, folder):
     entry.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=entry.parent, delete=False) as file:
         json.dump([job, folder], file)
+        # Only the job and state kind are indexed. The host evidence scanner reads them.
+        os.fchmod(file.fileno(), 0o644)
     os.replace(file.name, entry)
 
 

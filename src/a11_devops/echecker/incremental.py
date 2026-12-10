@@ -38,7 +38,7 @@ def revision(project):
 
 
 def changes(project, old, new):
-    fields = git(project, 'diff', '--name-status', '-z', '-M', old, new).split(b'\0')[:-1]
+    fields = git(project, 'diff', '--no-ext-diff', '--name-status', '-z', '-M', old, new).split(b'\0')[:-1]
     items = iter(map(os.fsdecode, fields))
     result = []
     for status in items:
@@ -124,16 +124,19 @@ def compiler_inputs(project, commands, observed, folder):
         lines = commands.get(name, [])
         if len(lines) != 1:
             continue
-        argv = shlex.split(lines[0].replace('${PROJECT}', str(project)))
+        command = lines[0].replace('${PROJECT}', str(project))
+        if any(char in command for char in ('$', '`', '|', '&', ';', '>', '<')):
+            continue
+        argv = shlex.split(command)
         if (not argv or Path(argv[0]).name not in {'cc', 'gcc', 'clang', 'c++', 'g++', 'clang++'}
-                or '-c' not in argv or any(x in argv for x in ('&&', ';', '|', '>', '<'))):
+                or '-c' not in argv):
             continue
         args = iter(argv[1:])
         flags = []
         for arg in args:
             if arg in ('-o', '-MF', '-MT', '-MQ'):
                 next(args, None)
-            elif arg not in ('-c', '-MD', '-MMD', '-MP') and not arg.startswith(('-MF', '-MT', '-MQ')):
+            elif arg not in ('-c', '-MD', '-MMD', '-MP') and not arg.startswith(('-MF', '-MT', '-MQ', '-o')):
                 flags.append(arg)
         if not any(Path(arg).suffix in SOURCES for arg in flags):
             continue
@@ -158,6 +161,21 @@ def stamp(actual, commit, stage, job):
     return actual
 
 
+def verdict(project, goals, folder, active, make_reads):
+    declared = database(project, goals, folder)
+    makefiles = {part for line in (folder / 'make-db.txt').read_text(errors='replace').splitlines()
+                 if line.startswith('MAKEFILE_LIST :=') for part in line.partition(':=')[2].split()}
+    definitions = {name: evidence for name, evidence in make_reads.items() if name in makefiles}
+    compared = compare_dependencies(active, declared, definitions)
+    return ([r for r in compared if 'review_reason' not in r],
+            [r for r in compared if 'review_reason' in r],
+            {k: sorted(declared.get(k, {}).get('dependencies', {})) for k in active})
+
+
+def identities(rows):
+    return sorted([row['type'], row['target'], row['dependency']] for row in rows)
+
+
 def clean_state(base, where, goals, context, job):
     where.mkdir()
     project = where / 'project'
@@ -168,11 +186,15 @@ def clean_state(base, where, goals, context, job):
     names = tracked(project)
     if any((project / name).is_symlink() for name in names):
         raise Unsupported('Tracked symlinks require symlink-aware file attribution')
-    actual, _ = observe(project, ['-B', '--', *goals], where / 'full', names)
+    actual, reads = observe(project, ['-B', '--', *goals], where / 'full', names)
     commands = recipes(project, goals, where)
     compiler_inputs(project, commands, actual, where)
+    actual = {name: item for name, item in actual.items() if name in commands}
+    if not actual:
+        raise Unsupported('Cannot attribute baseline outputs to requested Make recipes')
+    findings, _, _ = verdict(project, goals, where, actual, reads)
     state = dict(format=FORMAT, commit=sha, context=context, commands=commands,
-                 actual=stamp(actual, sha, 'full', job))
+                 findings=identities(findings), actual=stamp(actual, sha, 'full', job))
     save(where / 'state.json', state)
     return state
 
@@ -208,6 +230,38 @@ def refresh_plan(files, directives, previous, commands, natural):
     return reasons
 
 
+def rebuild(project, commands, historical, observed, make_reads, reasons, names, out, target_sha, job):
+    # Include consumers linked by an observed but undeclared edge. Make's own
+    # ordering cannot guarantee that these consumers see the refreshed output.
+    edges = {name: set(item['dependencies']).intersection(commands)
+             for name, item in (historical | observed).items() if name in commands}
+    try:
+        ordered = tuple(TopologicalSorter(edges).static_order())
+        for name in ordered:
+            upstream = sorted(edges.get(name, set()).intersection(reasons))
+            if upstream:
+                reasons.setdefault(name, []).extend('upstream output refreshed: ' + p for p in upstream)
+    except CycleError as exc:
+        raise Unsupported('Cycle between historical build outputs') from exc
+    forced = {}
+    for name in dict.fromkeys((*ordered, *reasons)):
+        if name not in reasons:
+            continue
+        path = project / name
+        if (name in names or not path.resolve().is_relative_to(project)
+                or path.is_symlink() or not path.is_file()):
+            raise Unsupported(f'Cannot safely invalidate generated target {name}')
+        path.unlink()
+        folder = out / f'rebuild-{len(forced) + 1}'
+        updates, reads = observe(project, ['--', name], folder, names)
+        if name not in updates:
+            raise Unsupported(f'Forced Make did not produce {name}')
+        observed.update(stamp(updates, target_sha, folder.name, job))
+        make_reads.update(reads)
+        forced[name] = reasons[name]
+    return forced
+
+
 def check(base, target, goals, out, context, *, history=None, job='local'):
     """Create or resume a private base, advance it, and publish state only on success."""
     started = time.monotonic()
@@ -229,67 +283,42 @@ def check(base, target, goals, out, context, *, history=None, job='local'):
     project = next_state / 'project'
     shutil.copytree(history / 'project', project, symlinks=True)
     git(project, 'fetch', '--no-tags', '--', str(target), target_sha)
-    files = changes(project, base_sha, target_sha)
-    directives = directive_changes(project, base_sha, target_sha, files)
     git(project, 'checkout', '--detach', target_sha)
     names = tracked(project)
     if any((project / name).is_symlink() for name in names):
         raise Unsupported('Tracked symlinks require symlink-aware file attribution')
 
     natural, make_reads = observe(project, ['--', *goals], out / 'natural', names, allow_empty=True)
+    files = changes(project, base_sha, target_sha)
+    directives = directive_changes(project, base_sha, target_sha, files)
     commands = recipes(project, goals, out)
     reasons = refresh_plan(files, directives, previous, commands, natural)
     observed = dict(stamp(natural, target_sha, 'natural', job))
-    # Include consumers linked by an observed but undeclared edge. Make's own
-    # ordering cannot guarantee that these consumers see the refreshed output.
-    edges = {name: set(item['dependencies']).intersection(commands)
-             for name, item in (previous['actual'] | observed).items() if name in commands}
-    try:
-        ordered = TopologicalSorter(edges).static_order()
-        for name in ordered:
-            upstream = sorted(edges.get(name, set()).intersection(reasons))
-            if upstream:
-                reasons.setdefault(name, []).extend('upstream output refreshed: ' + p for p in upstream)
-    except CycleError as exc:
-        raise Unsupported('Cycle between historical build outputs') from exc
-    forced = {}
-    order = TopologicalSorter({k: edges.get(k, set()).intersection(reasons) for k in reasons})
-    for name in order.static_order():
-        path = project / name
-        if (name in names or not path.resolve().is_relative_to(project)
-                or path.is_symlink() or not path.is_file()):
-            raise Unsupported(f'Cannot safely invalidate generated target {name}')
-        path.unlink()
-        folder = out / f'rebuild-{len(forced) + 1}'
-        updates, reads = observe(project, ['--', name], folder, names)
-        if name not in updates:
-            raise Unsupported(f'Forced Make did not produce {name}')
-        observed.update(stamp(updates, target_sha, folder.name, job))
-        make_reads.update(reads)
-        forced[name] = reasons[name]
+    forced = rebuild(project, commands, previous['actual'], observed, make_reads, reasons,
+                     names, out, target_sha, job)
+    if forced and recipes(project, goals, out) != commands:
+        raise Unsupported('Generated Make input changed the expanded plan during targeted rebuilds')
     probes = compiler_inputs(project, commands, observed, out)
-    active = {name: item for name, item in previous['actual'].items()
-              if name in commands or (name not in previous['commands'] and (project / name).is_file())}
+    active = {name: item for name, item in previous['actual'].items() if name in commands}
     active.update(observed)
-    declared = database(project, goals, out)
-    makefiles = {part for line in (out / 'make-db.txt').read_text(errors='replace').splitlines()
-                 if line.startswith('MAKEFILE_LIST :=') for part in line.partition(':=')[2].split()}
-    definitions = {name: evidence for name, evidence in make_reads.items() if name in makefiles}
     # A side output such as a compiler depfile has no Make recipe of its own.
     # Preserve the observation separately; compare per Make output target.
     side_outputs = sorted(active.keys() - commands.keys())
     active = {k: v for k, v in active.items() if k in commands}
     if not active:
         raise Unsupported('No actual file output could be attributed to a requested Make recipe')
-    compared = compare_dependencies(active, declared, definitions)
-    state = dict(format=FORMAT, commit=target_sha, context=context, commands=commands, actual=active)
+    findings, review, declared = verdict(project, goals, out, active, make_reads)
+    current = identities(findings)
+    previous_ids = set(map(tuple, previous['findings']))
+    current_ids = set(map(tuple, current))
+    state = dict(format=FORMAT, commit=target_sha, context=context, commands=commands,
+                 actual=active, findings=current)
     save(next_state / 'state.json', state)
     return dict(commit=target_sha, base_commit=base_sha, cache_hit=hit, baseline_ms=baseline_ms,
                 elapsed_ms=round((time.monotonic() - started) * 1000),
                 natural=sorted(natural), forced=forced, reused=sorted(active.keys() - observed.keys()),
                 side_outputs=side_outputs, compiler_inputs=probes, changes=files, directives=directives,
-                actual={k: sorted(v['dependencies']) for k,v in active.items()},
-                origins={k:v['origin'] for k,v in active.items()},
-                declared={k:sorted(declared.get(k, {}).get('dependencies', {})) for k in active},
-                findings=[r for r in compared if 'review_reason' not in r],
-                review_candidates=[r for r in compared if 'review_reason' in r])
+                actual={k: sorted(v['dependencies']) for k, v in active.items()},
+                origins={k: v['origin'] for k, v in active.items()}, declared=declared,
+                findings=findings, review_candidates=review, added=sorted(current_ids - previous_ids),
+                resolved=sorted(previous_ids - current_ids))

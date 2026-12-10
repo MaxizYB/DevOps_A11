@@ -74,3 +74,32 @@ def test_recipe_change_and_cache_configuration_mismatch(tmp_path, versions):
     assert not current['cache_hit']
     assert current['natural'] == ['app', 'main.o']
     assert current['directives'] == [] and current['actual'] == result['actual']
+
+
+def test_removed_target_and_new_source_do_not_leave_stale_history(tmp_path, versions):
+    repo, commit = versions
+    makefile = repo / 'Makefile'
+    makefile.write_text('all: main.o old.o\n')
+    (repo / 'old.c').write_text('int old;\n')
+    a = commit('old')
+    (repo / 'old.c').unlink()
+    (repo / 'new.c').write_text('#include "cfg.h"\nint value = VALUE;\n')
+    makefile.write_text('all: main.o new.o\n')
+    b = commit('new')
+    result = check(a, b, ['all'], tmp_path/'added', {})
+    assert set(result['actual']) == {'main.o', 'new.o'}
+    assert result['natural'] == ['new.o'] and result['reused'] == ['main.o']
+    assert set(map(tuple, result['added'])) == {
+        ('MISSING', 'new.o', 'cfg.h'), ('MISSING', 'new.o', 'a.h')}
+
+
+def test_failed_target_leaves_no_publishable_state(tmp_path, versions):
+    repo, commit = versions
+    a = commit('good')
+    (repo/'main.c').write_text('#error broken target checkout\n')
+    b = commit('bad')
+    out = tmp_path/'failed'
+    with pytest.raises(ValueError, match='failed'):
+        check(a, b, ['app'], out, {})
+    assert not (out/'next-state/state.json').exists()
+    assert (out/'natural/make.stderr').is_file()
