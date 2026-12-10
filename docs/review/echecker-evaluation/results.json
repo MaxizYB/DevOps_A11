@@ -1,0 +1,389 @@
+{
+  "fzy-1": {
+    "base": "04c342cd0bbff6f9a790ba1f3abc79517bbec096",
+    "target": "28195b3a709995354b6c33cec9bb7c9f81532eb6",
+    "ec_job": "job-2748cc58f2644c1592707f76052bd9fd",
+    "bc_job": "job-4b8168aee8c6415b9be723dbcd6d7a42",
+    "cache_hit": false,
+    "cold_ms": 3603,
+    "ec_ms": 5427,
+    "bc_ms": 2852,
+    "natural": [
+      "config.h",
+      "fzy",
+      "src/choices.o",
+      "src/fzy.o",
+      "src/match.o",
+      "src/options.o",
+      "src/tty.o",
+      "src/tty_interface.o"
+    ],
+    "forced": {},
+    "reused": [],
+    "ec_md": 17,
+    "ec_rd": 1,
+    "bc_md": 17,
+    "bc_rd": 1,
+    "review_candidates": 0,
+    "resolved": 0,
+    "ec_edges": 35,
+    "bc_only": [],
+    "ec_only": [],
+    "side_outputs": []
+  },
+  "fzy-2": {
+    "base": "28195b3a709995354b6c33cec9bb7c9f81532eb6",
+    "target": "f0618935f2520000559bcfd8e72dbb9f316f3451",
+    "ec_job": "job-c86b7c6a28d94583ab4e07a9d1c01faf",
+    "bc_job": "job-6ec2e4b0fbf9481b9095b2328cb1377d",
+    "cache_hit": true,
+    "cold_ms": 0,
+    "ec_ms": 3092,
+    "bc_ms": 2147,
+    "natural": [],
+    "forced": {
+      "src/choices.o": [
+        "expanded command changed"
+      ],
+      "src/fzy.o": [
+        "expanded command changed"
+      ],
+      "src/match.o": [
+        "expanded command changed"
+      ],
+      "src/options.o": [
+        "expanded command changed"
+      ],
+      "src/tty.o": [
+        "expanded command changed"
+      ],
+      "src/tty_interface.o": [
+        "expanded command changed"
+      ],
+      "fzy": [
+        "expanded command changed",
+        "upstream output refreshed: src/choices.o",
+        "upstream output refreshed: src/fzy.o",
+        "upstream output refreshed: src/match.o",
+        "upstream output refreshed: src/options.o",
+        "upstream output refreshed: src/tty.o",
+        "upstream output refreshed: src/tty_interface.o"
+      ]
+    },
+    "reused": [
+      "config.h"
+    ],
+    "ec_md": 0,
+    "ec_rd": 1,
+    "bc_md": 28,
+    "bc_rd": 12,
+    "review_candidates": 0,
+    "resolved": 17,
+    "ec_edges": 35,
+    "bc_only": [
+      [
+        "src/choices.d",
+        "src/choices.c"
+      ],
+      [
+        "src/choices.d",
+        "src/choices.h"
+      ],
+      [
+        "src/choices.d",
+        "src/match.h"
+      ],
+      [
+        "src/choices.d",
+        "src/options.h"
+      ],
+      [
+        "src/fzy.d",
+        "config.h"
+      ],
+      [
+        "src/fzy.d",
+        "src/choices.h"
+      ],
+      [
+        "src/fzy.d",
+        "src/fzy.c"
+      ],
+      [
+        "src/fzy.d",
+        "src/match.h"
+      ],
+      [
+        "src/fzy.d",
+        "src/options.h"
+      ],
+      [
+        "src/fzy.d",
+        "src/tty.h"
+      ],
+      [
+        "src/fzy.d",
+        "src/tty_interface.h"
+      ],
+      [
+        "src/match.d",
+        "config.h"
+      ],
+      [
+        "src/match.d",
+        "src/bonus.h"
+      ],
+      [
+        "src/match.d",
+        "src/match.c"
+      ],
+      [
+        "src/match.d",
+        "src/match.h"
+      ],
+      [
+        "src/options.d",
+        "config.h"
+      ],
+      [
+        "src/options.d",
+        "src/options.c"
+      ],
+      [
+        "src/options.d",
+        "src/options.h"
+      ],
+      [
+        "src/tty.d",
+        "config.h"
+      ],
+      [
+        "src/tty.d",
+        "src/tty.c"
+      ],
+      [
+        "src/tty.d",
+        "src/tty.h"
+      ],
+      [
+        "src/tty_interface.d",
+        "config.h"
+      ],
+      [
+        "src/tty_interface.d",
+        "src/choices.h"
+      ],
+      [
+        "src/tty_interface.d",
+        "src/match.h"
+      ],
+      [
+        "src/tty_interface.d",
+        "src/options.h"
+      ],
+      [
+        "src/tty_interface.d",
+        "src/tty.h"
+      ],
+      [
+        "src/tty_interface.d",
+        "src/tty_interface.c"
+      ],
+      [
+        "src/tty_interface.d",
+        "src/tty_interface.h"
+      ]
+    ],
+    "ec_only": [
+      [
+        "src/choices.o",
+        "src/choices.c"
+      ],
+      [
+        "src/choices.o",
+        "src/choices.h"
+      ],
+      [
+        "src/choices.o",
+        "src/match.h"
+      ],
+      [
+        "src/choices.o",
+        "src/options.h"
+      ],
+      [
+        "src/fzy.o",
+        "config.h"
+      ],
+      [
+        "src/fzy.o",
+        "src/choices.h"
+      ],
+      [
+        "src/fzy.o",
+        "src/fzy.c"
+      ],
+      [
+        "src/fzy.o",
+        "src/match.h"
+      ],
+      [
+        "src/fzy.o",
+        "src/options.h"
+      ],
+      [
+        "src/fzy.o",
+        "src/tty.h"
+      ],
+      [
+        "src/fzy.o",
+        "src/tty_interface.h"
+      ],
+      [
+        "src/match.o",
+        "config.h"
+      ],
+      [
+        "src/match.o",
+        "src/bonus.h"
+      ],
+      [
+        "src/match.o",
+        "src/match.c"
+      ],
+      [
+        "src/match.o",
+        "src/match.h"
+      ],
+      [
+        "src/options.o",
+        "config.h"
+      ],
+      [
+        "src/options.o",
+        "src/options.c"
+      ],
+      [
+        "src/options.o",
+        "src/options.h"
+      ],
+      [
+        "src/tty.o",
+        "config.h"
+      ],
+      [
+        "src/tty.o",
+        "src/tty.c"
+      ],
+      [
+        "src/tty.o",
+        "src/tty.h"
+      ],
+      [
+        "src/tty_interface.o",
+        "config.h"
+      ],
+      [
+        "src/tty_interface.o",
+        "src/choices.h"
+      ],
+      [
+        "src/tty_interface.o",
+        "src/match.h"
+      ],
+      [
+        "src/tty_interface.o",
+        "src/options.h"
+      ],
+      [
+        "src/tty_interface.o",
+        "src/tty.h"
+      ],
+      [
+        "src/tty_interface.o",
+        "src/tty_interface.c"
+      ],
+      [
+        "src/tty_interface.o",
+        "src/tty_interface.h"
+      ]
+    ],
+    "side_outputs": [
+      "src/choices.d",
+      "src/fzy.d",
+      "src/match.d",
+      "src/options.d",
+      "src/tty.d",
+      "src/tty_interface.d"
+    ]
+  },
+  "chibicc-1": {
+    "base": "b35d148a8d8f7d9237173c70f18cd42d20f299ff",
+    "target": "982041fb1c78147951e73050a6c87059f92ea4e6",
+    "ec_job": "job-30d438fc015944a2800d7d41243d54cf",
+    "bc_job": "job-822a449275ae4457ba120f7b80de3545",
+    "cache_hit": false,
+    "cold_ms": 2876,
+    "ec_ms": 3027,
+    "bc_ms": 2955,
+    "natural": [],
+    "forced": {},
+    "reused": [
+      "chibicc",
+      "codegen.o",
+      "hashmap.o",
+      "main.o",
+      "parse.o",
+      "preprocess.o",
+      "strings.o",
+      "tokenize.o",
+      "type.o",
+      "unicode.o"
+    ],
+    "ec_md": 0,
+    "ec_rd": 0,
+    "bc_md": 0,
+    "bc_rd": 0,
+    "review_candidates": 0,
+    "resolved": 0,
+    "ec_edges": 27,
+    "bc_only": [],
+    "ec_only": [],
+    "side_outputs": []
+  },
+  "chibicc-2": {
+    "base": "982041fb1c78147951e73050a6c87059f92ea4e6",
+    "target": "90d1f7f199cc55b13c7fdb5839d1409806633fdb",
+    "ec_job": "job-ccc5add5239c4626abe2d0636992691a",
+    "bc_job": "job-b8cbf74dbf8a4ae89e5d333405a3dbd0",
+    "cache_hit": true,
+    "cold_ms": 0,
+    "ec_ms": 391,
+    "bc_ms": 1939,
+    "natural": [
+      "chibicc",
+      "codegen.o"
+    ],
+    "forced": {},
+    "reused": [
+      "hashmap.o",
+      "main.o",
+      "parse.o",
+      "preprocess.o",
+      "strings.o",
+      "tokenize.o",
+      "type.o",
+      "unicode.o"
+    ],
+    "ec_md": 0,
+    "ec_rd": 0,
+    "bc_md": 0,
+    "bc_rd": 0,
+    "review_candidates": 0,
+    "resolved": 0,
+    "ec_edges": 27,
+    "bc_only": [],
+    "ec_only": [],
+    "side_outputs": []
+  }
+}
