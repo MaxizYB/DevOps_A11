@@ -1,6 +1,6 @@
 [project]
 name = "a11-devops"
-version = "0.1.0rc1"
+version = "0.1.0"
 description = "Restricted C/Make dependency assurance and repair platform"
 requires-python = ">=3.11"
 dependencies = []

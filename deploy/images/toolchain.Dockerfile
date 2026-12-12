@@ -45,6 +45,7 @@ RUN install -d -o app -g app /app/data /app/work /course
 ARG SOURCE_COMMIT=unknown
 ARG SOURCE_DIRTY=true
 LABEL org.opencontainers.image.revision=${SOURCE_COMMIT}
+LABEL org.opencontainers.image.source="https://github.com/MaxizYB/DevOps_A11"
 ENV PYTHONPATH=/app/src:/app A11_ROOT=/app A11_SOURCE_COMMIT=${SOURCE_COMMIT} A11_SOURCE_DIRTY=${SOURCE_DIRTY}
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx

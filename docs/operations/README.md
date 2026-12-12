@@ -1,4 +1,6 @@
-# 部署、运维、候选发布
+# 部署、运维与版本发布
+
+从 GitHub Release 在新主机安装时，使用[部署包操作说明](../../deploy/release/README.md)。下面的源码开发流程适合从 Git 仓库构建和验证。
 
 ## 本机开发与可信 Linux 私有部署
 
@@ -18,4 +20,8 @@ Prometheus 4 秒采集 API/EChecker，Grafana 展示 UP/DOWN、终态计数及�
 
 ## 候选和回退
 
-`make ci` 生成 `work/ci-*/quality-gate.json` 和实际镜像检查记录。干净提交且门禁通过后 `make release RELEASE_ARGS='--gate work/ci-.../quality-gate.json'` 生成源码归档和版本清单。`release.yml` 手动执行同一门禁后打包，不自动上传镜像到公开 registry、不自动部署 ECS。候选是 A11 独立维护范围，不替代课程联合 `v0.9-rc`。正式上线需明确所选提交/镜像 ID、部署资源、检查结果与回退方案；先在隔离栈验证，故障时恢复上一个已验收镜像/配置，保留日志与输入。当前教学运行目录、历史 ECS 服务不得被隐式替换。
+`make ci` 生成 `work/ci-*/quality-gate.json` 和实际镜像检查记录。在干净的 Git 提交上，`make release RELEASE_ARGS='--gate work/ci-.../quality-gate.json'` 生成源码归档和候选清单。手动在分支上运行 A11 release 工作流也可以生成候选。
+
+正式发版时，在已合入 main 且通过检查的提交上创建与 pyproject.toml 版本相符的稳定标签，例如 `git tag v0.1.0 <提交SHA>`，再单独推送这一个标签。工作流重跑门禁，按受测 ID 推送镜像，记录 GHCR 摘要，同时导出同版镜像归档。第二台执行机仅下载制品，分别用镜像仓库和归档安装、启动并运行客户端。两次都成功后才发布 GitHub Release。首次发布 GHCR 包需在包设置中检查公开可见性。公开镜像归档也可独立安装。
+
+目标主机由维护者选择版本并部署。保存上一版目录、镜像、私有配置和业务数据，待在途任务完成后切换，失败时恢复旧版并用新任务复验。A11 独立发布与历史课程联合候选分别记录。

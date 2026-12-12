@@ -4,6 +4,7 @@ A11 maintains a restricted C/GNU Make dependency checking and repair platform: f
 
 ## Start here
 
+- [Install a Linux/amd64 release](deploy/release/README.md) · [Release downloads](https://github.com/MaxizYB/DevOps_A11/releases)
 - [System architecture](docs/architecture/README.md)
 - [Developer guide and commands](docs/development/README.md)
 - [Collaboration policy](docs/development/collaboration.md)
@@ -41,4 +42,4 @@ work/ and data/       ignored runtime evidence and project inputs
 
 ## Scope
 
-The platform retains the supported teaching profile and cJSON object-target adaptation, not a general industrial detector. DRAFT verifies fixed candidates; downstream roles still use the fixed platform toolchain. The joint course RC is not published. Historical course feedback, source and evidence remain anchored at `course-final-2026`; future versions refer to A11's standalone platform.
+The platform supports the teaching and cJSON profiles and independent full and incremental checks for supported GNU Make projects. Downstream jobs run in the DRAFT-verified or operator-prepared environment. The A11 release line is independent of the historical course snapshot at `course-final-2026`.
