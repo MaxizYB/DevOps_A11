@@ -18,9 +18,13 @@ doctor:
 
 build:
 	@mkdir -p work
-	@set -euo pipefail; dirty=false; if [[ -n "$$(git status --porcelain -- src deploy requirements-dev.lock)" ]]; then dirty=true; fi; \
+	@set -euo pipefail; dirty=true; revision=unknown; \
+	 if [[ -e .git ]]; then \
+	   revision="$$(git rev-parse HEAD)"; changes="$$(git status --porcelain -- src deploy requirements-dev.lock)"; \
+	   if [[ -z "$$changes" ]]; then dirty=false; fi; \
+	 elif [[ -f SOURCE_COMMIT ]]; then revision="$$(cat SOURCE_COMMIT)"; fi; \
 	 docker build --progress=plain -f deploy/images/toolchain.Dockerfile \
-	 $(BUILD_ARGS) --build-arg SOURCE_COMMIT="$$(git rev-parse HEAD)" --build-arg SOURCE_DIRTY="$$dirty" \
+	 $(BUILD_ARGS) --build-arg SOURCE_COMMIT="$$revision" --build-arg SOURCE_DIRTY="$$dirty" \
 	 -t "$(A11_IMAGE)" . 2>&1 | tee work/build.log
 
 test:

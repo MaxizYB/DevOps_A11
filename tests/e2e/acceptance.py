@@ -147,6 +147,11 @@ def run(out, image, monitoring=True):
             assert env_report['source'] == 'prepared' and env_report['image_id'] == env['A11_PREPARED_IMAGE_ID']
             assert [r['stage'] for r in env_report['executions']] == ['target-full', 'baseline-full'][:len(steps)]
             assert (folder/'downloads/target-full/actual-graph.json').is_file()
+        # Exercise the exact client probe shipped to operators, before stopping BC.
+        with (ROOT / 'deploy/release/smoke.py').open() as probe:
+            with (out / 'release-smoke.log').open('w') as log:
+                subprocess.run([*dc, 'exec', '-T', 'api', 'python3', '-'], stdin=probe,
+                               stdout=log, stderr=subprocess.STDOUT, env=env, check=True, timeout=360)
         # A cold EC run and a continuation with BC actually stopped.
         command(dc+['stop','buildchecker'], 'stop-buildchecker')
         for index in range(2):

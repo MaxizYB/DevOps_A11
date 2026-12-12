@@ -15,6 +15,8 @@ def main():
     out=(a.out or ROOT/'work'/('release-'+uuid.uuid4().hex)).resolve()
     if out.exists() or not out.is_relative_to(ROOT/'work'):raise SystemExit('Use a new work directory')
     out.mkdir(parents=True);archive=out/'source.tar.gz'
-    with archive.open('wb') as f:subprocess.run(['git','archive','--format=tar.gz','--prefix=a11-platform/',sha],cwd=ROOT,stdout=f,check=True)
+    with archive.open('wb') as f:
+        subprocess.run(['git', 'archive', '--format=tar.gz', '--prefix=a11-platform/',
+                        '--add-virtual-file=a11-platform/SOURCE_COMMIT:' + sha, sha], cwd=ROOT, stdout=f, check=True)
     (out/'release.json').write_text(json.dumps({'scope':'A11 standalone candidate, not joint course RC','commit':sha,'image_id':image,'source_sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'gate_sha256':hashlib.sha256(a.gate.read_bytes()).hexdigest()},indent=2)+'\n');print(out)
 if __name__=='__main__':main()
